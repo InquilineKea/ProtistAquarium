@@ -1075,6 +1075,19 @@ const Specimens = (() => {
       return;
     }
     const {img, span} = sprite(c.s, sharp, c.zooids);
+    const euglenoid = c.s.name === "Euglena";
+    if (sharp && (euglenoid || c.s.name === "Paramecium" || c.s.name === "Tetrahymena" || c.s.name === "Stentor")) {
+      // Bend the membrane and internal texture together, in local body coordinates.
+      const amp = (euglenoid ? 12 : c.s.anchor ? 9 : 4) * (c.motor ?? 1);
+      const strips = 56, width = img.width / strips;
+      for (let i = 0; i < strips; i++) {
+        const x = (i / strips - 0.5) * span, wave = x * 0.036 - t * (euglenoid ? 4 : 6);
+        const height = span * (1 + (euglenoid ? 0.17 : 0.04) * cos(wave));
+        const bend = amp * sin(wave) * (c.s.anchor ? Math.max(0, (x + 100) / 200) : 1);
+        g.drawImage(img, i * width, 0, width, img.height, x, bend - height / 2, span / strips + 0.15, height);
+      }
+      return;
+    }
     g.drawImage(img, -span / 2, -span / 2, span, span);
   }
 

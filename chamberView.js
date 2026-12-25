@@ -38,20 +38,30 @@ const ChamberView = (() => {
   function eggs(g, c, x, y) {
     const f = min(1, c.brood.mass / (c.s.quota * 0.55));
     if (!f) return;
-    for (let j = 0; j < 4; j++) {
-      const X = x + (j % 2) * 17, Y = y + Math.floor(j / 2) * 17;
-      paint(g, oval(X, Y, 3 + f * 6), "#cfb8489c", shell, 1);
-      paint(g, oval(X + 2, Y, 2 + 2 * f), "#fde88c");
-      if (f > 0.7) eye(g, X - 2, Y - 2, 1.6);
+    const d = c.development, X = x + 7, Y = y + 7;
+    paint(g, oval(X, Y, 6 + f * 10, 5 + f * 8, -0.4), "#cfb8487c", shell, 1);
+    if (d < 0.42) {
+      const cells = 2 ** Math.floor(9 * d);
+      for (let j = 0; j < cells; j++) {
+        const a = TAU * j / cells, radius = cells === 1 ? 0 : 7;
+        paint(g, oval(X + radius * cos(a), Y + radius * sin(a), 8 * f / Math.sqrt(cells)), "#ffe09eab", shell, 0.6);
+      }
+    } else {
+      stem(g, X - 9, Y + 6, X - 4, Y - 10, X + 8, Y - 3, "#ffe1b7", 6);
+      if (d > 0.6) eye(g, X + 7, Y - 4, 2.4);
+      if (d > 0.74) for (let j = 0; j < 3; j++)
+        line(g, X + j * 3, Y, X + 6 + j * 2, Y + 6 + sin(c.beat + j), shell, 1);
     }
   }
 
   function antenna(g, x, y, length, beat, color) {
-    const bend = 11 * sin(beat);
-    const X = x + length * 0.42 + bend, Y = y - length * 0.54;
+    const angle = -0.94 + 0.46 * sin(beat), bend = 11 * sin(beat);
+    const X = x + length * 0.68 * cos(angle), Y = y + length * 0.68 * sin(angle);
     line(g, x, y, X, Y, color, 3);
+    paint(g, oval(X, Y, 2.6), color, shell, 0.8);
     for (const side of [-1, 1]) {
-      const tip = X + 22 * side + bend, top = Y - length * 0.46;
+      const a = angle - 0.64 + side * 0.61 + 0.27 * sin(beat - 0.9);
+      const tip = X + length * 0.61 * cos(a), top = Y + length * 0.61 * sin(a);
       line(g, X, Y, tip, top, color, 1.9);
       for (let j = 0; j < 5; j++) {
         const f = 0.17 + j / 5, tx = X * (1 - f) + tip * f, ty = Y * (1 - f) + top * f;
@@ -89,6 +99,18 @@ const ChamberView = (() => {
 
   function copepod(g, c) {
     const t = c.beat;
+    if (c.stage === "Nauplius") {
+      tissue(g, oval(0, 0, 72, 51), silver);
+      eye(g, 44, 0, 10);
+      for (const side of [-1, 1]) for (let j = 0; j < 3; j++) {
+        const x = 46 - 40 * j, f = sin(t - j);
+        const elbow = x + 22 * f;
+        line(g, x, 28 * side, elbow, 68 * side, silver, 5);
+        line(g, elbow, 68 * side, elbow - 27, (88 + f * 9) * side, silver, 3);
+        for (let k = 0; k < 4; k++) line(g, elbow - 27, (88 + f * 9) * side, elbow - 54 + k * 9, 108 * side, shell, 1);
+      }
+      return;
+    }
     for (const side of [-1, 1]) {
       g.save(); g.scale(1, side);
       const v = 1 + 0.06 * sin(t);
@@ -99,7 +121,10 @@ const ChamberView = (() => {
       }
       for (let j = 0; j < 5; j++) {
         const x = 34 - j * 15, tip = x - 22 + 10 * sin(t - j);
-        stem(g, x, 12, x, 27, tip, 43, silver, 2);
+        const hinge = x + 8 * sin(t - j - 0.8);
+        line(g, x, 12, hinge, 28, silver, 3);
+        line(g, hinge, 28, tip, 43, silver, 2);
+        paint(g, oval(hinge, 28, 2.6), "#96b7ee", silver, 0.6);
         for (let k = 0; k < 4; k++) line(g, tip, 43, tip - 18 + k * 4, 57, silver + "80", 0.8);
       }
       for (let k = 0; k < 4; k++) line(g, -87, 5, -135, 9 + k * 4, silver + "b4", 1);
@@ -113,29 +138,30 @@ const ChamberView = (() => {
     paint(g, oval(10, 0, 53, 5), c.gut.mass ? "#adcf80a9" : "#faac7570");
     eye(g, 74, 0, 7);
     eggs(g, c, -58, -10);
+    if (c.epibiont.mass) {
+      const count = min(5, Math.ceil(c.epibiont.mass / 0.018));
+      for (let j = 0; j < count; j++) {
+        const x = -28 + j * 12, bend = 4 * sin(t * 0.23 + j);
+        const y = -47 - 6 * sin(j * 4) + (c.nextFilter > c.age + 1 ? 9 : 0);
+        stem(g, x, -14, x + bend * 2, -35, x + bend, y, "#dfffe6", 1.4);
+        paint(g, oval(x + bend, y - 4, 5, 8), "#90ffcfba", "#ddfff5", 1);
+        paint(g, oval(x + bend, y - 11, 7, 2 + sin(t)), "#d1fff7");
+      }
+    }
   }
 
   function polyp(g, c) {
-    const t = c.beat * 0.11, reach = c.handling > 9 ? 0.37 : 1;
-    for (let j = 0; j < 9; j++) {
-      const a = (j - 4) * 0.37 + sin(t + j) * 0.22;
-      const length = (80 + 32 * sin(j * 2.25 + t)) * reach;
-      let x = 73, y = 0;
-      for (let n = 1; n <= 22; n++) {
-        const f = n / 22, A = a + 0.42 * sin(t + j + f * 6);
-        const X = x + cos(A) * length / 22, Y = y + sin(A) * length / 22;
-        line(g, x, y, X, Y, "#94eed6a9", 5 - f * 3.4);
-        if (n % 2) paint(g, oval(X, Y, 1.65), "#d4f599");
-        x = X; y = Y;
-      }
-    }
     tissue(g, new Path2D("M-100 -12 Q-38 -7 42 -21 Q70 -25 88 0 Q70 25 42 21 Q-38 7 -100 12Z"), "#a7efac");
     paint(g, oval(24, 0, 45, 12), c.gut.mass ? "#ceac70ae" : "#76b88457");
+    for (let j = 0; j < 160 * c.partner.mass; j++) {
+      const x = 77 * sin(j * 13.17);
+      paint(g, oval(x, (j % 2 ? 1 : -1) * (8 + 3 * sin(j * 3.41) + (x + 77) / 32), 1.9), "#c0fb6a", "#4a945d", 0.5);
+    }
     paint(g, oval(-96, 0, 6, 19), "#e0fac9a0");
     if (c.brood.mass) {
-      const d = min(1, c.brood.mass / (c.s.quota * 0.65));
+      const d = min(1, c.brood.mass / (c.s.quota * 0.65)) * (0.32 + 0.68 * c.development);
       stem(g, -31, 6, -35, 37 * d, 8 * d - 20, 71 * d, "#a7efaca8", 14);
-      for (let j = -2; j <= 2; j++) line(g, 8 * d - 20, 71 * d, -13 + j * 11 * d, 93 * d, "#d3ffbc", 1.5);
+      if (c.development > 0.5) for (let j = -2; j <= 2; j++) line(g, 8 * d - 20, 71 * d, -13 + j * 11 * d, 93 * d, "#d3ffbc", 1.5);
     }
   }
 
@@ -279,7 +305,7 @@ const ChamberView = (() => {
         list.push({...q, c, type, radius: r * z, blur});
       };
       for (const p of tank.grains) push(p, "stone", p.r);
-      push(tank.leaf, "leaf", 345);
+      if (tank.leaf.mass) push(tank.leaf, "leaf", 345);
       for (const b of tank.bubbles) push(b, "gas", 56 * Math.cbrt(b.gas));
       for (const c of tank.cells) push(c, "cell", c.r);
       list.sort((a, b) => a.depth - b.depth);
@@ -304,7 +330,8 @@ const ChamberView = (() => {
         g.globalAlpha = focal;
         if (type === "cell") {
           this.hits.push(q);
-          const tagged = (c.tag + c.brood.tag + c.gut.tag) / (c.mass + c.gut.mass + c.brood.mass);
+          const tagged = (c.tag + c.brood.tag + c.gut.tag + (c.partner?.tag || 0) + (c.epibiont?.tag || 0)) /
+            (c.mass + c.gut.mass + c.brood.mass + (c.partner?.mass || 0) + (c.epibiont?.mass || 0));
           if (marked) {
             if (tagged > 1e-7) paint(g, oval(0, 0, radius + 4), "#ffab2930", glow, 1 + 6 * sqrtUnit(tagged));
             else g.globalAlpha *= 0.31;
@@ -314,13 +341,22 @@ const ChamberView = (() => {
             g.rotate(c.a);
             paint(g, oval(0, 0, max(1.75, radius), max(0.95, radius / 2)), c.s.color);
           } else {
+            if (c.arms) for (const arm of c.arms) {
+              let prev = this.project(arm[0]);
+              for (let j = 1; j < arm.length; j++) {
+                const tip = this.project(arm[j]);
+                line(g, prev.x - q.x, prev.y - q.y, tip.x - q.x, tip.y - q.y, "#94eed6bb", max(0.8, radius * (0.055 - j * 0.003)));
+                paint(g, oval(tip.x - q.x, tip.y - q.y, max(0.65, radius * 0.014)), "#d4f599");
+                prev = tip;
+              }
+            }
             const u = cos(c.a) * cos(c.pitch) * this.cos + sin(c.pitch) * this.sin, v = sin(c.a) * cos(c.pitch);
             const a = c.kind === 10 ? -PI / 2 : c.kind === 5 || c.kind === 6 ? (u < 0 ? PI : 0) : atan2(v, u);
             g.rotate(a);
             g.scale(c.kind === 10 ? 1 : 0.66 + 0.34 * hypot(u, v), 0.92 + 0.08 * cos(c.roll));
             if (c.kind < 5) {
               const s = c.kind < 2 ? Pond.microbes.find(b => b.name === c.name) : Pond.types[c.name];
-              if (c.kind < 2) g.scale(0.84 + c.mass / c.s.quota * 0.22, 1);
+              if (c.kind < 2) g.scale(0.84 + c.mass / c.quota * 0.22, 1);
               Specimens.draw(g, {s, r: radius, x: 0, y: 0, a: 0, phase: c.phase, beat: c.beat, ext: 1, attached: c.attached || c.dormant}, t);
               if (c.gut.mass) paint(g, oval(0, 0, 0.21 * radius), organ + "c8", shell);
             } else {

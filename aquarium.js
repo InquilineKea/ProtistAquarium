@@ -43,14 +43,16 @@
   function engineReadout() {
     const waiting = !engine.ready && engine.mode !== "cpu";
     $("engineMode").value = engine.mode;
+    $("adapter").textContent = engine.adapter ? `Hardware: ${engine.adapter}` : "";
     $("computePath").textContent = waiting ? "Starting..." : engine.gpu ?
       (engine.worker ? "WebGPU + worker" : "WebGPU") : engine.worker ? "CPU worker" : "CPU";
     $("engineStats").innerHTML = row("Simulation ticks / s", paused ? "Paused" : ticksPerSecond.toFixed(1)) +
       row("Particle layer", view.particles?.ready ? "WebGPU" : "Canvas 2D") +
       row("Water updates", `${engine.completed} offloaded / ${engine.localSteps} local`) +
+      (volume.size > 1 && engine.gpu ? row("GPU sections", `${engine.sections.size} / ${volume.size}`) : "") +
       (engine.gpu ? row("GPU tracer updates", engine.gpuTransport) : "") +
       (engine.completed ? row("Last water round trip", `${engine.elapsed.toFixed(1)} ms`) : "");
-    $("engineNote").textContent = (volume.size > 1 ? "Water engine: Z1 only. Other sections use the CPU reference. " : "") +
+    $("engineNote").textContent = (volume.size > 1 && engine.gpu ? "One GPU queue serves every section. " : "") +
       (waiting ? "The pond keeps running while the water engine starts." :
       engine.gpu ? "GPU: flow, light, pH and four tracers. CPU: living cells and conserved material. Strong currents use CPU tracer substeps." :
       engine.reason ? "Acceleration unavailable. The pond continues on CPU." :
@@ -289,6 +291,8 @@
       </div>` : ""}
       ${s.habitat ? row("Typical habitat", s.habitat) : ""}
       <div id="individual"></div>
+      ${c && PondWindow.supported(s) ? `<button class="wide" id="dive">${icon("expand")}Explore this cell in 3D</button>
+        <small>Step a local pond sample. Its survivors and nutrients return when you close the window.</small>` : ""}
       ${c?.lineage ? `<button class="wide" id="ancestry">${icon("net")}Life history &amp; family tree</button>` : ""}
       ${cellular && !s.bacterium ? `<button id="expose" class="wide">${icon("drop")}Release plastic nearby</button>` : ""}
       <button class="wide" id="pairView" hidden>${icon("pair")}Watch encounter</button>
@@ -305,6 +309,7 @@
       <div id="local"></div></div>`, back);
     $("actualMeals").onclick = () => lab.web(s.name);
     if ($("ancestry")) $("ancestry").onclick = () => studio.show("family", c);
+    if ($("dive")) $("dive").onclick = () => studio.dive(selected, specimen);
     if (cellular) Microscopy.bind(() => { dirty = true; });
     if ($("organelleLabels")) $("organelleLabels").onclick = () => {
       const btn = $("organelleLabels");
@@ -547,6 +552,7 @@
   function updateDetail() {
     const c = selected;
     const inactive = !c || c.dead || sampleLost();
+    if ($("dive")) $("dive").disabled = inactive || !PondWindow.available(c);
     if ($("cellLab")) {
       $("cellLab").hidden = $("cellTools").hidden = inactive;
       if (!inactive && panel.classList.contains("microscope")) cellScope(c);
@@ -908,17 +914,20 @@
       <div class="ends"><h3>Pond map &middot; ${Pond.W / 1000} mm</h3><button id="atlasLink">Explore habitats ${icon("chev")}</button></div>
       <canvas id="map" width="600" height="216" aria-label="Pond map. Click to move the viewing area, or use arrow keys to pan."></canvas>
       <small>Select a spot to move there.</small>
+      <button class="wide" id="snapshots">${icon("log")}Saved aquariums ${icon("chev")}</button>
       <button class="wide" id="depthLink">Depth lab &amp; larger aquariums ${icon("chev")}</button>
+      <button class="wide" id="liveWindow">Explore nearby pond life in 3D ${icon("expand")}</button>
       <button class="wide" id="seasons">${icon("leaf")}Seasons &amp; pond states ${icon("chev")}</button>
       <div id="seasonStatus"></div>
       <button class="wide" id="qualityLink">${icon("drop")}Pollution lab ${icon("chev")}</button>
       <details class="accounting" id="enginePanel">
         <summary>Acceleration <b id="computePath"></b></summary>
         <label class="row">Engine<select id="engineMode">
-          <option value="auto">Auto / WebGPU</option>
+          <option value="auto">High performance / WebGPU</option>
           <option value="worker">CPU worker</option>
           <option value="cpu">CPU reference</option>
         </select></label>
+        <small id="adapter"></small>
         <div id="engineStats"></div>
         <small id="engineNote"></small>
       </details>
@@ -950,6 +959,13 @@
     view.overview($("map"), world);
     $("atlasLink").onclick = () => atlas.show();
     $("depthLink").onclick = depth.show;
+    $("snapshots").onclick = savedPonds;
+    $("liveWindow").onclick = () => {
+      const distance = c => Math.hypot(c.x - view.cx, c.y - view.cy);
+      const near = world.cells.filter(PondWindow.available).sort((a, b) => distance(a) - distance(b))[0];
+      if (near) studio.dive(near);
+      else toast("No compatible free swimmers in this section.");
+    };
     $("seasons").onclick = almanac;
     $("qualityLink").onclick = lab.quality;
     $("engineMode").onchange = () => {
@@ -1322,13 +1338,119 @@
     lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters, invalidate});
     atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab, invalidate});
     micro = microLab({world, view, $, panel, open, detail, pause, paused: () => paused, redraw: () => { dirty = true; }, toast, invalidate, row});
-    if (volume.size > 1) $("sectionLabel").textContent = `Z${index + 1} / ${volume.size}`;
+    $("sectionLabel").textContent = volume.size > 1 ? `Z${index + 1} / ${volume.size}` : "Depth lab";
     hover = null;
     dirty = true;
   }
   chooseSection(0);
-  const depth = depthLab({volume, current: () => world, choose: chooseSection, $, open, close, detail, row, icon, clock, changeLayer, invalidate, encounters});
-  const studio = observatory({$, volume, current: () => world, detail, row, icon});
+  const depthControls = () => depthLab({volume, current: () => world, choose: chooseSection, $, open, close, detail, row, icon, clock, changeLayer, invalidate, encounters});
+  let depth = depthControls();
+  const studio = observatory({$, volume, current: () => world, detail, row, icon, toast, onMerge: ({cell, sample}) => {
+    invalidate();
+    dirty = true;
+    if (cell) {
+      detail(cell, cell.s, true, undefined, sample);
+      following = true;
+    } else toast("Sample returned. That individual did not survive.");
+  }});
+  let saving = false, loading = false, automatic = false, lastSaved;
+  const snapshotState = () => {
+    if (studio.refining()) throw Error("Return the 3D sample first.");
+    return {volume, tank: studio.snapshot(), view: {section: world.section, layer: view.layer,
+      cx: view.cx, cy: view.cy, mag: view.mag, labels: view.labels, engine: engine.mode}};
+  };
+  const revision = () => `${volume.tick}:${studio.snapshot()?.tick}`;
+  function resume(saved) {
+    if (!paused) pause();
+    close();
+    setMode("inspect");
+    Object.assign(volume, saved.volume);
+    for (const w of volume.layers) if (volume.size > 1) w.volume = volume;
+    depth = depthControls();
+    chooseSection(saved.view.section);
+    studio.restore(saved.tank);
+    engine.world = volume.layers[0];
+    engine.configure(saved.view.engine);
+    engineChanged();
+    const {cx, cy, mag, labels, layer} = saved.view;
+    Object.assign(view, {cx, cy, mag, labels});
+    $("labels").setAttribute("aria-pressed", String(labels));
+    view.constrain(); changeLayer(layer);
+    lastEvent = null; lastFeed = -1; debt = ticksPerSecond = 0;
+    last = sampleTime = performance.now(); sampleTick = volume.tick;
+    lastSaved = revision();
+    instruments();
+    toast("Restored paused. Press Space to continue.");
+  }
+  async function savePond(name, auto = false) {
+    if (saving || loading || studio.refining()) return;
+    saving = true;
+    const key = revision();
+    try {
+      await Snapshots.save(name, snapshotState, auto);
+      lastSaved = key;
+      if (!auto) toast("Snapshot saved in this browser.");
+    } catch (error) {
+      automatic = false;
+      toast(`Could not save: ${error.message}`);
+    } finally {
+      saving = false;
+      if (page === "saves") savedPonds();
+    }
+  }
+  setInterval(() => {
+    if (automatic && lastSaved !== revision() && volume.layers.length === volume.size)
+      savePond("Rolling autosave", true);
+  }, 60000);
+  async function savedPonds() {
+    open("Saved aquariums", "saves", `
+      <h3>Capture this moment</h3>
+      <small>Section ${world.section + 1} of ${volume.size} &middot; ${clock(world.time)} &middot; Seed ${volume.seed}</small>
+      <label class="row" for="pondName">Name a new snapshot</label>
+      <input id="pondName" maxlength="60" placeholder="Pond at ${clock(world.time)}">
+      <button class="primary wide" id="savePond">Save snapshot</button>
+      <label class="row">Autosave every minute<input type="checkbox" id="autoSave"></label>
+      <small>While this tab is open. One rolling slot per pond size. Named snapshots stay separate.</small>
+      <h3>Restore a branch</h3>
+      <small>Loading replaces the active run and pauses it. Saves include all sections, chamber, family records and population history, not replay footage. Save first to keep both futures.</small>
+      <div id="pondList" aria-live="polite">Reading local saves...</div>
+      <p class="muted">Stored in this browser, not in the aquarium folder. Private windows and clearing site data can erase local saves.</p>`, settings);
+    const list = $("pondList"), write = $("savePond");
+    write.disabled = saving || loading;
+    $("autoSave").checked = automatic;
+    $("autoSave").onchange = e => { automatic = e.target.checked; };
+    write.onclick = () => {
+      write.disabled = true; write.textContent = "Saving...";
+      savePond($("pondName").value.trim() || $("pondName").placeholder);
+    };
+    try {
+      const all = await Snapshots.list();
+      list.textContent = all.length ? "" : "No local snapshots yet.";
+      for (const item of all) {
+        const b = document.createElement("button");
+        b.className = "pairLink";
+        b.innerHTML = `<span><strong></strong><small></small></span>${icon("chev")}`;
+        b.querySelector("strong").textContent = item.name;
+        b.querySelector("small").textContent = `${new Date(item.date).toLocaleString()} / ${item.size}Z / ${clock(item.tick * STEP)}` +
+          (item.chamber == null ? "" : ` / drop ${item.chamber.toFixed(1)} s`);
+        b.disabled = saving || loading;
+        b.onclick = async () => {
+          if (saving || loading) return;
+          loading = true;
+          if (!paused) pause();
+          $("aquarium").inert = true;
+          toast("Loading aquarium...");
+          try { resume(await Snapshots.load(item)); }
+          catch (error) { toast(`Could not load: ${error.message}`); }
+          finally { loading = false; $("aquarium").inert = false; }
+        };
+        list.append(b);
+      }
+    } catch {
+      list.textContent = "Storage unavailable. Allow this browser to store site data.";
+      write.disabled = true;
+    }
+  }
   $("observatory").onclick = () => studio.show("chamber");
   $("depth").onclick = () => toggle("depth", depth.show);
   $("microLab").onclick = () => toggle("microLab", micro.show);
@@ -1384,6 +1506,7 @@
   };
   window.onresize = () => { view.resize(); dirty = true; };
   window.onkeydown = e => {
+    if (loading) return;
     if ($("studio").open) return;
     if (volume.layers.length < volume.size) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1391,6 +1514,7 @@
       close(); setMode("inspect"); $("speeds").hidden = true; $("speed").setAttribute("aria-expanded", "false"); return;
     }
     if (e.target.matches("input, select")) return;
+    if (e.key.toLowerCase() === "s") toggle("saves", savedPonds);
     if (e.key.toLowerCase() === "o") $("observatory").click();
     if (e.key === " " && !e.repeat) { e.preventDefault(); pause(); }
     const name = {b: "microLab", g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];

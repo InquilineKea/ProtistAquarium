@@ -108,7 +108,7 @@ const PondEngine = (() => {
             reason = error.message;
           }
         }
-        self.postMessage({ready: true, gpu: !!solver.compute, reason});
+        self.postMessage({ready: true, gpu: !!solver.compute, adapter: solver.device?.label, reason});
         return;
       }
       try {
@@ -139,11 +139,13 @@ const PondEngine = (() => {
       this.worker?.terminate();
       this.local?.device?.destroy();
       clearTimeout(this.timer);
-      this.result = this.worker = this.local = null;
+      this.result = this.worker = this.local = this.target = null;
       this.mode = mode;
+      this.adapter = "";
       this.reason = "";
       this.ready = this.gpu = this.pending = false;
       this.completed = this.gpuTransport = this.localSteps = this.revision = 0;
+      this.sections = new Set();
       this.elapsed = 0;
       this.pool = [];
       if (mode === "cpu") return;
@@ -161,12 +163,13 @@ const PondEngine = (() => {
         if (data.ready) {
           this.ready = true;
           this.gpu = data.gpu;
+          this.adapter = data.adapter || "";
           if (data.reason) this.reason = data.reason;
           this.changed();
         } else {
           this.pending = false;
-          this.pool[Number(data.tick % 6 === 0)] = data.grid;
-          if (data.revision === this.revision && data.tick === this.world.tick + 1) {
+          if (!this.gpu || !this.world.volume) this.pool[Number(data.tick % 6 === 0)] = data.grid;
+          if (data.revision === this.revision && data.tick === this.target.tick + 1 && data.section === this.target.section) {
             this.result = data;
             this.elapsed = performance.now() - this.started;
           }
@@ -194,16 +197,18 @@ const PondEngine = (() => {
       const local = this.local = new Solver();
       local.accelerate().then(() => {
         if (epoch !== this.epoch) local.device.destroy();
-        else receive({ready: true, gpu: true});
+        else receive({ready: true, gpu: true, adapter: local.device.label});
       }).catch(error => fail(error.message));
     }
 
-    prepare(lead = 1) {
-      if (!this.ready || this.pending || this.result || (this.world.tick + lead) % 2 !== 0) return;
-      const slot = Number((this.world.tick + lead) % 6 === 0);
+    prepare(lead = 1, target = this.world) {
+      if (!this.ready || this.pending || this.result || (target.tick + lead) % 2 !== 0) return;
+      const slot = Number((target.tick + lead) % 6 === 0);
       this.started = performance.now();
-      const job = snapshot(this.world, this.pool[slot], lead);
-      this.pool[slot] = null;
+      this.target = target;
+      const job = snapshot(target, this.pool[slot], lead);
+      job.section = target.section;
+      this.pool[slot] = undefined;
       job.revision = this.revision;
       this.pending = true;
       this.sentRevision = job.revision;
@@ -216,6 +221,32 @@ const PondEngine = (() => {
       } else {
         this.local.solve(job).then(this.receive).catch(error => fail(error.message));
       }
+    }
+
+    // The next section is independent until the even-tick volume exchange.
+    // Overlap its readback with this section's agents using one GPU device.
+    stepSection(layers, index) {
+      const w = layers[index];
+      if (w.tick % 2 === 0) {
+        w.step();
+        if (index === layers.length - 1) this.prepare(1, layers[0]);
+        return true;
+      }
+      if (this.pending) return false;
+      const job = this.result;
+      this.result = null;
+      if (!job || job.section !== index || job.tick !== w.tick + 1) {
+        this.prepare(1, w);
+        return false;
+      }
+      if (index + 1 < layers.length) this.prepare(1, layers[index + 1]);
+      w.step(job);
+      // Only now can this section's arrays be transferred to another job.
+      this.pool[Number(job.tick % 6 === 0)] = job.grid;
+      this.completed++;
+      this.sections.add(index);
+      if (job.gpuTransport) this.gpuTransport++;
+      return true;
     }
 
     step() {
@@ -234,6 +265,7 @@ const PondEngine = (() => {
       if (early && forces !== this.world.water.forceVersion) this.invalidate();
       if (result) {
         this.completed++;
+        this.sections.add(0);
         if (result.gpuTransport) this.gpuTransport++;
       } else if (this.world.tick % 2 === 0) this.localSteps++;
       this.prepare();

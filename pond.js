@@ -23,10 +23,12 @@ const Pond = (() => {
   const {sin, cos, sqrt, exp, atan2, floor} = Math;
 
   function random(seed) {
-    return () => {
+    const next = () => {
       seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
+    Object.defineProperty(next, "state", {get: () => seed >>> 0});
+    return next;
   }
 
   // A cross-section of the bed, shared by the renderer, attachment sites and water mask.

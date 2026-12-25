@@ -80,6 +80,12 @@ nav button { height: 44px; font-size: 14px; }
 #depth { font-size: 14px; gap: 6px; padding: 0 13px; border-radius: 15px; }
 #depth svg, #depthStatus, #depthTrack, #visitSection { color: #9ee9e3; }
 #depth[aria-expanded=true] { border-color: #9ee9e396; }
+#snapshots, #dive, #liveWindow { color: var(--lime); white-space: normal; }
+#engineMode { max-width: 68%; }
+#pondName { background: #061f26; border: 1px solid var(--stroke); border-radius: 10px; padding: 10px; width: 100%; }
+#pondList { display: grid; gap: 6px; margin: 16px 0; color: var(--sub); }
+#pondList button { text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+#pondList strong { color: var(--lime); display: block; }
 #microLab { font-size: 14px; gap: 6px; padding: 0 13px; border-radius: 15px; color: #f4dfaa; }
 #microLab[aria-expanded=true] { border-color: #f4dfaa; }
 #observatory { border-radius: 15px; padding: 0 14px; color: #c0f6a8; gap: 6px; font-size: 14px; }

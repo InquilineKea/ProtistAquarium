@@ -5,6 +5,7 @@
 const Chamber = (() => {
   const pond = typeof module === "undefined" ? Pond : require("./pond.js");
   const lake = typeof module === "undefined" ? Limnology : require("./limnology.js");
+  const fluid = () => typeof module === "undefined" ? Flow3 : require("./flow3.js");
   const {abs, cos, sin, exp, min, max, floor, hypot, sqrt, PI} = Math;
   const {clamp, TAU} = pond;
   const W = 3200, H = 1800, D = 960, dt = 0.05;
@@ -45,6 +46,44 @@ const Chamber = (() => {
   const site = (x, y, z) => clamp(floor(nx * x / W), 0, nx - 1) +
     nx * clamp(floor(ny * y / H), 0, ny - 1) + plane * clamp(floor(nz * z / D), 0, nz - 1);
   const at = p => site(p.x, p.y, p.z);
+  const feeding = c => c.stage === "Nauplius" ? [0, 1, 2, 3] : c.stage === "Copepodite" ? [2, 3, 4] : c.s.diet;
+  const brooding = c => c.kind === 10 ? ["Bud initiation", "Elongation", "Tentacle formation", "Separation"] :
+    ["Cleavage", "Germ band", "Organ formation", "Ready to hatch"];
+  const embryo = c => !c.brood.mass ? "No brood" : !c.development ? "Provisioning" :
+    brooding(c)[min(3, floor(c.development * 4))];
+  const pools = c => [c, c.gut, c.brood, c.partner, c.epibiont].filter(Boolean);
+
+  // Each segment endpoint is also used for rendering. An animal passing
+  // between the arms is not caught merely for entering the crown's radius.
+  function extend(c) {
+    const arms = c.arms ??= Array.from({length: 9}, () => Array.from({length: 13}, () => ({})));
+    const t = c.beat * 0.11, reach = 1 - 0.65 * clamp((c.handling - 6) / 4, 0, 1);
+    for (let j = 0; j < arms.length; j++) {
+      const az = j * TAU / arms.length + c.phase;
+      const length = c.r * reach * (0.99 + 0.19 * sin(t + j * 2.25)) / 12;
+      const arm = arms[j];
+      Object.assign(arm[0], {x: c.x, y: c.y - 0.75 * c.r, z: c.z});
+      for (let n = 1; n <= 12; n++) {
+        const a = 0.25 + (j % 3) * 0.46 + 0.33 * sin(t + j + n * 0.45);
+        const p = arm[n - 1], q = arm[n];
+        q.x = clamp(p.x + length * sin(a) * cos(az), 0, W);
+        q.y = max(0, p.y - length * cos(a));
+        q.z = clamp(p.z + length * sin(a) * sin(az), 0, D);
+      }
+    }
+    return arms;
+  }
+
+  function touches(c, prey) {
+    const r2 = (prey.r * 0.67 + 0.035 * c.r) ** 2;
+    for (const arm of c.arms || extend(c)) for (let j = 1; j < arm.length; j++) {
+      const p = arm[j - 1], q = arm[j], x = q.x - p.x, y = q.y - p.y, z = q.z - p.z;
+      const f = clamp(((prey.x - p.x) * x + (prey.y - p.y) * y + (prey.z - p.z) * z) /
+        (x * x + y * y + z * z || 1), 0, 1);
+      if ((p.x + f * x - prey.x) ** 2 + (p.y + f * y - prey.y) ** 2 + (p.z + f * z - prey.z) ** 2 < r2) return true;
+    }
+    return false;
+  }
   function exchange(a, b, f) {
     for (const key of ["mass", "tag", "oxygen"]) {
       const delta = (a[key] - b[key]) * f;
@@ -60,6 +99,8 @@ const Chamber = (() => {
       this.time = this.tick = this.serial = 0;
       this.light = options.light ?? 1;
       this.current = options.current ?? 1;
+      this.velocity = options.grid ? fluid().field() : null;
+      this.solves = 0;
       this.collective = true;
       this.cells = [];
       this.archive = [];
@@ -76,6 +117,7 @@ const Chamber = (() => {
       this.waste = stock(1);
       this.leaf = {...stock(18), x: 860, y: 1500, z: 475};
       this.fungus = {...stock(0.35), branches: [], tips: [{x: 0, y: 0, a: 0}, {x: 0, y: 0, a: PI}]};
+      this.swarmer = stock();
       this.leaf.tag = this.label = this.leaf.mass;
       this.source = "Leaf litter";
       this.rolls = new Float64Array(8);
@@ -83,6 +125,13 @@ const Chamber = (() => {
         const x = this.rand() * W, z = this.rand() * D;
         const kind = j % 5, r = (kind === 2 ? 10 : 24) + this.rand() * 38;
         this.grains.push({x, z, kind, r, y: bed(x, z) + (this.rand() - 0.35) * 84, angle: this.rand() * PI});
+      }
+      if (options.window) {
+        this.window = true;
+        this.leaf.mass = this.leaf.tag = this.label = this.minerals.mass = this.waste.mass = this.fungus.mass = 0;
+        for (const w of this.water) w.mass = 0;
+        this.initial = 0;
+        return;
       }
       for (const s of species) {
         for (let j = 0; j < s.count; j++) {
@@ -94,7 +143,9 @@ const Chamber = (() => {
           if (s.kind === 9) Object.assign(p, {x: j ? 2240 : 993, y: j ? 805 : 465, z: j ? 630 : 360});
           if (s.kind === 10) Object.assign(p, {x: 2700, z: 440});
           if (s.kind === 8 && !j) Object.assign(p, {x: 2450, y: 1250, z: 455});
-          this.spawn(s, p);
+          const c = this.spawn(s, p);
+          if (c.partner) move(this.minerals, c.partner, 0.28);
+          if (c.epibiont) move(this.waste, c.epibiont, 0.032);
         }
       }
       this.initial = this.inventory().total;
@@ -110,8 +161,13 @@ const Chamber = (() => {
         parent: parent?.id, gen: parent ? parent.gen + 1 : 1, lineage: parent?.lineage ?? id,
         offspring: 0, meals: 0, heart: 0, beat: 0, handling: 0, starved: 0, molt: 0, molts: 0,
         attached: false, dormant: false, activity: "Drifting", oxygen: 0, target: null};
+      c.quota = parent?.quota ?? s.quota;
+      c.development = 0;
+      c.stage = !parent || s.kind < 5 ? "Adult" : s.kind === 8 ? "Nauplius" : "Juvenile";
+      if (s.kind === 8) { c.epibiont = stock(); c.filtered = 0; c.nextFilter = 0; }
+      if (s.kind === 10) { c.partner = stock(); c.sugar = 0; }
       this.confine(c);
-      if (s.kind === 10) c.y = bed(c.x, c.z) - c.r;
+      if (s.kind === 10) { c.y = bed(c.x, c.z) - c.r; extend(c); }
       if (s.kind === 5 || s.kind === 6) c.y = bed(c.x, c.z) - 0.17 * c.r;
       this.cells.push(c);
       return c;
@@ -138,10 +194,12 @@ const Chamber = (() => {
     }
 
     split(c) {
-      if (this.cells.length >= 1600 || c.dead || c.dormant) return;
+      if (this.cells.length >= 1600 || c.dead || c.dormant || this.window && c.kind >= 2 && !this.slots) return;
+      if (this.window && c.kind >= 2) this.slots--;
       const kids = [];
       for (const side of [-1, 1]) {
         const child = this.spawn(c.s, c, c);
+        child.origin = c.origin;
         child.x += side * c.r * cos(c.a);
         child.y += side * c.r * sin(c.a);
         this.confine(child);
@@ -156,13 +214,12 @@ const Chamber = (() => {
     }
 
     consume(c, prey) {
-      if (!c || !prey || c.dead || prey.dead || c.dormant || c.handling > 0 || !c.s.diet.includes(prey.kind)) return false;
-      // Hydra's tentacle field is centered above its body, not at the foot.
-      const mouth = c.kind === 10 ? {x: c.x, y: c.y - c.r * 0.8, z: c.z} : c;
-      const reach = (c.kind === 10 ? 1.14 : c.kind === 7 ? 0.83 : c.kind === 6 ? 0.23 : 0.54) * c.r + prey.r;
-      if (distance(mouth, prey) > reach * reach) return false;
+      if (!c || !prey || c.dead || prey.dead || c.dormant || c.handling > 0 || !feeding(c).includes(prey.kind)) return false;
+      const reach = (c.kind === 7 ? 0.83 : c.kind === 6 ? 0.23 : 0.54) * c.r + prey.r;
+      if (c.kind === 10 ? !touches(c, prey) : distance(c, prey) > reach * reach) return false;
       if (prey.attached && prey.kind === 1 && c.kind !== 5 && c.kind !== 6) return false;
-      for (const pool of [prey, prey.gut, prey.brood]) move(pool, c.gut, pool.mass);
+      for (const pool of pools(prey)) move(pool, c.gut, pool.mass);
+      prey.eatenBy = c.id;
       this.retire(prey, `Eaten by ${c.name} #${c.id}`);
       c.meals++;
       this.counts.meals++;
@@ -195,6 +252,7 @@ const Chamber = (() => {
     }
 
     flow(p, v) {
+      if (this.velocity) return fluid().sample(this.velocity, p, v);
       const X = PI * p.x / W, Y = PI * p.y / H, Z = PI * p.z / D;
       const i = clamp(floor(p.x / 400), 0, 7), f = p.x / 400 - i;
       const a = this.rolls[i], b = this.rolls[i + 1] || 0;
@@ -232,8 +290,9 @@ const Chamber = (() => {
       } else {
         let best = (k === 8 ? 310 : k === 10 ? 610 : k === 9 ? 180 : 130) ** 2;
         let target = null;
+        const diet = feeding(c);
         for (const q of this.cells) {
-          if (q.dead || !c.s.diet.includes(q.kind)) continue;
+          if (q.dead || !diet.includes(q.kind)) continue;
           if (q.attached && q.kind === 1 && k !== 5 && k !== 6) continue;
           const d = k === 10 ? distance({x: c.x, y: c.y - c.r * 0.8, z: c.z}, q) : distance(c, q);
           if (d < best) { best = d; target = q; }
@@ -262,12 +321,18 @@ const Chamber = (() => {
       c.molt = max(0, c.molt - dt);
       c.beat += dt * (0.8 + c.oxygen) * (k === 9 ? 11 : 6);
       if (k === 9) c.heart += dt * (6 + 14 * c.oxygen);
-      if (c.target && !c.target.dead && (k !== 7 || c.attached)) this.consume(c, c.target);
+      if (k === 10) {
+        extend(c);
+        if (!c.handling) for (const q of this.cells) {
+          if ((q.kind === 8 || q.kind === 9) && distance(c, q) < 1100 ** 2 && this.consume(c, q)) break;
+        }
+      } else if (c.target && !c.target.dead && (k !== 7 || c.attached)) this.consume(c, c.target);
       if (c.attached) return;
       this.flow(c, c);
       const thermal = k < 2 ? 0.42 : 0;
       let speed = c.s.speed * c.pace * min(1, c.oxygen * 3);
-      if (k === 8) speed *= c.target && !c.target.dead ? 7 : 0.17;
+      if (k === 8) speed *= (c.stage === "Nauplius" ? 0.85 : c.target && !c.target.dead ? 7 : 0.17) /
+        (1 + 4 * c.epibiont.mass);
       if (k === 9) speed *= 0.18 + 3 * max(0, sin(c.beat)) ** 4;
       if (k === 6) c.a += 0.14 * sin(t * 9);
       if (c.dormant || c.molt || k === 8 && c.handling) speed = 0;
@@ -289,8 +354,70 @@ const Chamber = (() => {
       }
     }
 
+    partners(c, w, h) {
+      if (c.partner?.mass) {
+        const p = c.partner;
+        const fixed = move(this.minerals, p, h * p.mass * 0.14 * this.light * exp(-c.y / 1100));
+        w.oxygen += fixed * 1.4;
+        c.sugar += move(p, c, fixed * 0.72 + max(0, p.mass - 0.38));
+        w.oxygen -= move(p, this.minerals, min(w.oxygen, h * p.mass * 0.006));
+      }
+      if (!c.epibiont || c.molt) return;
+      const e = c.epibiont;
+      if (e.mass < 0.001 && this.swarmer.mass >= 0.009) {
+        move(this.swarmer, e, 0.012);
+        this.event(c, "acquired a stalked ciliate after molt");
+      }
+      if (!e.mass) return;
+      w.oxygen -= move(e, this.minerals, min(w.oxygen, h * e.mass * 0.011));
+      if (this.time < c.nextFilter || w.oxygen < 0.1 || e.mass > 0.075) return;
+      const mouth = {x: c.x - cos(c.a) * 0.28 * c.r + sin(c.a) * 0.52 * c.r,
+        y: c.y - sin(c.a) * 0.28 * c.r - cos(c.a) * 0.52 * c.r, z: c.z};
+      const q = this.cells.find(p => p.kind < 2 && !p.dead && !p.attached && distance(p, mouth) < 85 ** 2);
+      if (!q) return;
+      move(q, e, 0.64 * q.mass);
+      move(q, this.waste, q.mass);
+      this.retire(q, `Filtered by epibiont on #${c.id}`);
+      c.nextFilter = this.time + 1.5; c.filtered++;
+      this.event(c, `carried a ciliate that caught ${q.name} #${q.id}`);
+    }
+
+    develop(c, h, aerobic) {
+      const {quota, kind: k} = c, bud = k === 10, fee = (bud ? 0.65 : 0.55) * quota;
+      if (c.stage === "Adult" && c.age > 4 && c.mass > quota && c.brood.mass < fee)
+        move(c, c.brood, min(c.mass - quota, fee - c.brood.mass, h * quota * 0.042));
+      if (c.brood.mass >= fee - 1e-12) {
+        c.development = min(1, c.development + h * aerobic / (bud ? 16 : k === 9 ? 12 : 8));
+        if (c.development >= 1 && this.cells.length < 1600) {
+          const child = this.spawn(c.s, c, c);
+          child.x += (c.x > W / 2 ? -1 : 1) * c.r * 1.2;
+          move(c.brood, child, c.brood.mass);
+          if (bud) move(c.partner, child.partner, c.partner.mass * 0.25);
+          child.r *= k === 8 ? 0.35 : 0.77;
+          this.confine(child);
+          if (bud) { child.y = bed(child.x, child.z) - child.r; extend(child); }
+          c.development = 0; c.offspring++;
+          this.event(c, `${bud ? "budded" : "released"} ${child.stage.toLowerCase()} #${child.id}`);
+        }
+      }
+      if (c.stage === "Juvenile" && c.age > 9 && c.mass > 0.77 * quota) c.stage = "Adult";
+      if (k !== 8 && k !== 9) return;
+      const juvenile = c.stage === "Nauplius" || c.stage === "Copepodite";
+      const due = juvenile ? c.stage === "Nauplius" ? 6 : 16 : (c.molts + 1) * 26;
+      if (c.age < due || c.mass < quota * (juvenile ? 0.52 + 0.06 * c.molts : 0.8) || aerobic < 0.3) return;
+      if (juvenile) c.stage = c.stage === "Nauplius" ? "Copepodite" : "Adult";
+      c.molts++; this.counts.molts++; c.molt = 1.6;
+      move(c, this.waste, 0.035 * quota);
+      if (c.epibiont) {
+        move(c.epibiont, this.swarmer, c.epibiont.mass * 0.6);
+        move(c.epibiont, this.waste, c.epibiont.mass);
+      }
+      this.event(c, `shed its cuticle / ${c.stage}`);
+    }
+
     metabolize(c, h) {
-      const w = this.water[at(c)], {quota} = c.s, k = c.kind;
+      const w = this.water[at(c)], {quota} = c, k = c.kind;
+      if (k === 8 || k === 10) this.partners(c, w, h);
       c.oxygen = w.oxygen;
       const aerobic = w.oxygen / (0.15 + w.oxygen);
       const cost = h * quota * (k < 2 ? 0.023 : k < 5 ? 0.009 : 0.002) *
@@ -308,40 +435,28 @@ const Chamber = (() => {
         const production = h * quota * 0.04 * this.light * exp(-c.y / 1100);
         w.oxygen += move(this.minerals, c, production) * 1.4;
       } else {
-        const meal = min(c.gut.mass, h * quota * 0.22 * aerobic);
+        // Refining a pond cell changes its mass scale, not its mouth size.
+        const throughput = min(quota * 0.22, max(c.s.quota * 0.22, c.gut.mass * 0.6));
+        const meal = min(c.gut.mass, h * throughput * aerobic);
         move(c.gut, c, 0.78 * meal);
         move(c.gut, this.waste, 0.22 * meal);
       }
       const used = move(c, this.minerals, min(w.oxygen / 1.2, cost * aerobic));
       w.oxygen = max(0, w.oxygen - 1.2 * used);
       c.starved = c.mass < quota * 0.46 || w.oxygen < 0.025 ? c.starved + h : max(0, c.starved - h);
-      c.r = c.s.r * clamp(Math.cbrt(c.mass / quota), 0.77, 1.25);
+      const scale = c.stage === "Nauplius" ? 0.42 : c.stage === "Copepodite" ? 0.73 : 1;
+      c.r = c.s.r * scale * clamp(Math.cbrt(c.mass / quota), 0.77, 1.25);
       this.confine(c);
       if (k === 10) c.y = bed(c.x, c.z) - c.r;
       if (c.starved > (c.dormant ? 24 : 12)) {
-        for (const pool of [c, c.gut, c.brood]) move(pool, this.waste, pool.mass);
+        for (const pool of pools(c)) move(pool, this.waste, pool.mass);
         this.retire(c, "Resource depletion");
         this.event(c, "returned to detritus");
         this.counts.deaths++;
       } else if (k < 5 && c.mass >= 2 * quota && c.age > 2) {
         this.split(c);
       } else if (k >= 5) {
-        const bud = k === 10, fee = (bud ? 0.65 : 0.55) * quota;
-        if (c.age > 4 && c.mass > quota) move(c, c.brood, min(c.mass - quota, h * quota * 0.042));
-        if (c.brood.mass >= fee && this.cells.length < 1600) {
-          const child = this.spawn(c.s, c, c);
-          child.x += (c.x > W / 2 ? -1 : 1) * c.r * 1.2;
-          this.confine(child);
-          if (bud) child.y = bed(child.x, child.z) - child.r;
-          move(c.brood, child, fee);
-          c.offspring++;
-          this.event(c, `${bud ? "budded" : "released"} #${child.id}`);
-        }
-        if ((k === 8 || k === 9) && c.age >= (c.molts + 1) * 26 && c.mass > quota * 0.8) {
-          c.molts++; this.counts.molts++; c.molt = 1.6;
-          move(c, this.waste, 0.035 * quota);
-          this.event(c, "shed its cuticle");
-        }
+        this.develop(c, h, aerobic);
       }
     }
 
@@ -353,7 +468,7 @@ const Chamber = (() => {
       const respiration = move(f, this.minerals, min(w.oxygen, h * f.mass * 0.015));
       w.oxygen = max(0, w.oxygen - respiration);
       move(f, this.waste, h * 0.005 * f.mass);
-      move(this.waste, w, h * this.waste.mass * 0.034);
+      if (!this.window) move(this.waste, w, h * this.waste.mass * 0.034);
       if (decay && f.branches.length < 440) {
         const n = f.tips.length;
         for (let j = 0; j < n; j++) {
@@ -367,7 +482,7 @@ const Chamber = (() => {
       }
       for (let i = 0; i < this.water.length; i++) {
         const a = this.water[i], row = floor(i / nx) % ny;
-        if (!row) a.oxygen += h * 0.066 * (0.97 - a.oxygen);
+        if (!row && !this.window) a.oxygen += h * 0.066 * (0.97 - a.oxygen);
         if (i % nx) exchange(a, this.water[i - 1], h * 0.037);
         if (row) exchange(a, this.water[i - nx], h * 0.037);
         if (i >= plane) exchange(a, this.water[i - plane], h * 0.037);
@@ -400,7 +515,12 @@ const Chamber = (() => {
       }
     }
 
-    step() {
+    step(prepared) {
+      if (this.velocity && this.tick % 5 === 0) {
+        const grid = fluid();
+        this.velocity = prepared || grid.solve(this.velocity, grid.forcing(this));
+        this.solves++;
+      }
       this.time = ++this.tick * dt;
       const update = this.tick % 5 === 1;
       if (update) { this.currents(); this.recycle(dt * 5); }
@@ -435,9 +555,12 @@ const Chamber = (() => {
       };
       add("Leaf", this.leaf); add("Fungi", this.fungus); add("Detritus", this.waste);
       add("DIC + minerals", this.minerals);
+      add("Free epibionts", this.swarmer);
       for (const w of this.water) add("Dissolved organics", w);
       for (const c of this.cells) if (!c.dead) {
         add(c.s.group, c); add("Digestion", c.gut); add("Broods", c.brood);
+        if (c.partner) add("Symbiotic algae", c.partner);
+        if (c.epibiont) add("Attached ciliates", c.epibiont);
       }
       return {total, tag, groups, N: total * lake.N, P: total * lake.P};
     }
@@ -445,7 +568,8 @@ const Chamber = (() => {
     mark(source) {
       if (!source?.mass || source.dead) return false;
       for (const p of [this.leaf, this.fungus, this.minerals, this.waste, ...this.water]) p.tag = 0;
-      for (const c of this.cells) c.tag = c.gut.tag = c.brood.tag = 0;
+      this.swarmer.tag = 0;
+      for (const c of this.cells) for (const pool of pools(c)) pool.tag = 0;
       this.label = source.tag = source.mass;
       this.source = source.id ? `${source.name} #${source.id}` : source === this.leaf ? "Leaf litter" :
         source === this.fungus ? "Fungal tissue" : "DIC + minerals";
@@ -453,7 +577,7 @@ const Chamber = (() => {
     }
   }
 
-  return {Tank, species, bed, W, H, D, dt, move, at, distance, site};
+  return {Tank, species, bed, W, H, D, dt, move, at, distance, site, extend, touches, embryo, feeding};
 })();
 
 if (typeof module !== "undefined") module.exports = Chamber;

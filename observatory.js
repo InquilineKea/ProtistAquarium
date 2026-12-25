@@ -1,11 +1,12 @@
 "use strict";
 
-function observatory({$, volume, current, detail, row, icon}) {
+function observatory({$, volume, current, detail, row, icon, toast, onMerge}) {
   const {max, min, floor, round, log2} = Math;
   const {clamp} = Pond;
   const dialog = $("studio"), station = $("station");
   const tabs = {chamber: "3D chamber", tracer: "Nutrients", family: "Family tree", replay: "Replay", trials: "Field trials"};
-  const camera = new ChamberView.Camera(), pondReel = new Chronicle.Reel();
+  const camera = new ChamberView.Camera();
+  let pondReel = new Chronicle.Reel();
   const options = list => Object.entries(list).map(([key, text]) => `<option value="${key}">${text}</option>`).join("");
   const fmt = n => n.toFixed(2);
   const percent = n => (100 * n).toFixed(2) + "%";
@@ -16,7 +17,38 @@ function observatory({$, volume, current, detail, row, icon}) {
   let tab, tank, film, focus, follow = false, drag, subject, source = "pond", stamp = 0, elapsed = 0;
   let speed = 1, running = true, element = "C", needDraw = true, nextRead = 0;
   let replay, result, day = 180, metric = "biomass", dayPlay = false, guide = false, lastStory = 0;
-  let story;
+  let story, window3, parked;
+  let gpu, pending, inFlight, started = false, gpuSteps = 0, solver = "Starting 3D solver";
+  function fallback() {
+    gpu?.device.destroy();
+    gpu = null;
+    pending = inFlight = null;
+    solver = "CPU reference";
+  }
+  function startFlow() {
+    if (started) return;
+    started = true;
+    Flow3.accelerate().then(engine => {
+      gpu = engine;
+      solver = `WebGPU / ${engine.device.label}`;
+    }).catch(fallback);
+  }
+  // Accept a complete grid only at the tick it was requested for. Pausing,
+  // stepping manually or loading a pond never commits a late GPU readback.
+  function ready() {
+    if (!gpu || tank.tick % 5) return true;
+    if (pending) return !!pending.result;
+    if (inFlight) return false;
+    const job = pending = inFlight = {};
+    const timer = setTimeout(() => { if (inFlight === job) fallback(); }, 3000);
+    gpu.solve(tank.velocity, Flow3.forcing(tank)).then(result => {
+      if (pending === job) job.result = result;
+    }).catch(() => { if (inFlight === job) fallback(); }).finally(() => {
+      if (inFlight === job) inFlight = null;
+      clearTimeout(timer);
+    });
+    return false;
+  }
   const ambient = () => tab === "chamber" || tab === "tracer";
   const byId = id => tank.cells.find(c => c.id === id);
   const live = () => source === "pond" ? volume.layers.flatMap(w => w.individuals()) : tank.cells;
@@ -26,7 +58,10 @@ function observatory({$, volume, current, detail, row, icon}) {
   capture();
 
   function reset() {
-    tank = new Chamber.Tank(volume.seed);
+    if (!tank && !gpu) startFlow();
+    pending = null;
+    tank = new Chamber.Tank(volume.seed, {grid: true});
+    gpuSteps = 0;
     film = new Chronicle.Reel(true);
     film.capture(tank);
     camera.home();
@@ -39,6 +74,7 @@ function observatory({$, volume, current, detail, row, icon}) {
   }
   function show(key, c) {
     if (!tank) reset();
+    if (ambientKey(key)) startFlow();
     if (!dialog.open) {
       capture();
       source = c || !ambientKey(key) ? "pond" : "chamber";
@@ -67,7 +103,38 @@ function observatory({$, volume, current, detail, row, icon}) {
     b.onclick = () => show(key);
     $("studioTabs").append(b);
   }
-  $("leaveStudio").onclick = () => dialog.close();
+  function dive(c, sample) {
+    const win = PondWindow.open(current(), c, sample);
+    if (!win) { toast("Choose a free, living cell for the 3D window."); return; }
+    if (!tank) reset();
+    parked = {tank, film, focus, running, speed, gpuSteps};
+    window3 = win;
+    tank = win.tank;
+    focus = win.focus;
+    pending = story = null;
+    running = guide = follow = false;
+    speed = 1; gpuSteps = 0;
+    film = new Chronicle.Reel(true);
+    film.capture(tank);
+    camera.home();
+    $("studioTitle").textContent = `Pond window / Z${current().section + 1}`;
+    show("chamber");
+    aim(focus);
+  }
+  function leave() {
+    dialog.close();
+    if (!window3) return;
+    const selected = focus?.dead ? byId(focus.eatenBy) || tank.cells.find(q => q.origin === focus.origin) : focus;
+    const result = PondWindow.commit(window3, selected);
+    ({tank, film, focus, running, speed, gpuSteps} = parked);
+    follow = guide = false;
+    pending = story = subject = window3 = parked = null;
+    camera.home();
+    $("studioTitle").textContent = "Observatory";
+    onMerge(result);
+  }
+  $("leaveStudio").onclick = leave;
+  dialog.oncancel = e => { e.preventDefault(); leave(); };
   dialog.onclose = () => { stamp = elapsed = 0; drag = null; };
   function aim(c, automatic = false) {
     if (!c) return;
@@ -113,7 +180,9 @@ function observatory({$, volume, current, detail, row, icon}) {
       <div class="studioDials">${[["zoom3", "Zoom", 0, 7, 0.01], ["angle3", "Rotation", -90, 90, 1], ["focal3", "Focus", -950, 950, 5]].map(
         ([id, name, lo, hi, step]) => `<label>${name}<input type="range" id="${id}" min="${lo}" max="${hi}" step="${step}"><output id="${id}Value"></output></label>`).join("")}</div>
       <p class="studioCaption" id="chamberCaption"></p>
-      <small>This chamber runs independently. The main pond waits while the Observatory is open. Tap a swimmer or drag the field. Depth affects focus and contact.</small>
+      <div class="studioStrip studioKey"><span id="flowDevice"></span><span id="flowStats"></span></div>
+      <small>${window3 ? `Live refinement / ${window3.groups.length} source cells and patches. Run this local sample while the wider pond waits. Close to return survivors, meals and nutrients to Z${current().section + 1}. Depth is reconstructed. Labels apply only here.` :
+        "This chamber runs independently. To sample live pond cells, select Environment > Explore nearby pond life in 3D. Tap a swimmer or drag the field."}</small>
       </section><aside>
       <div class="studioBar"><select id="findAnimal" aria-label="Locate a species">${speciesOptions}</select>
         <button id="nextAnimal">Next</button></div>
@@ -131,10 +200,19 @@ function observatory({$, volume, current, detail, row, icon}) {
         <div id="tankData"></div><small>Switch off bioconvection to remove density-driven rolls and alignment. Background circulation remains.</small>`}
       <div class="studioBar"><button id="reset3">Restart chamber</button><button id="image3">Export PNG</button></div>
       </aside></div>`;
+    if (window3) {
+      $("visitLeaf3").hidden = true;
+      $("findAnimal").options.length = 5;
+      if (marked) {
+        $("labelStock").value = "focus";
+        for (const o of $("labelStock").options) if (["leaf", "fungus"].includes(o.value)) o.disabled = true;
+      }
+    }
     $("time3").onclick = () => { running = !running; elapsed = 0; sync(); };
     $("rate3").onchange = e => { speed = Number(e.target.value); };
     $("frame3").onclick = () => {
-      running = false;
+      running = false; elapsed = 0;
+      pending = null;
       for (let j = 0; j < 20; j++) advance();
       sync(); render();
     };
@@ -167,7 +245,11 @@ function observatory({$, volume, current, detail, row, icon}) {
       sync(); render();
     };
     $("showFlow3").onclick = () => { camera.vectors = !camera.vectors; sync(); render(); };
-    $("reset3").onclick = () => { reset(); show(tab); };
+    if (window3) {
+      $("reset3").textContent = "Return to pond";
+      $("reset3").classList.add("primary");
+      $("reset3").onclick = leave;
+    } else $("reset3").onclick = () => { reset(); show(tab); };
     $("image3").onclick = () => $("chamberLens").toBlob(blob => save(blob, "chamber-" + tank.tick + ".png"));
     for (const id of ["angle3", "focal3", "zoom3"]) $(id).oninput = () => {
       camera.angle = Number($("angle3").value) * Math.PI / 180;
@@ -185,7 +267,7 @@ function observatory({$, volume, current, detail, row, icon}) {
       };
     } else {
       $("trace3").onclick = () => show("tracer");
-      $("plume3").onclick = () => { tank.collective = !tank.collective; tank.currents(); sync(); render(); };
+      $("plume3").onclick = () => { pending = null; tank.collective = !tank.collective; tank.currents(); sync(); render(); };
       $("light3").oninput = e => { tank.light = Number(e.target.value); needDraw = true; };
       for (const id of ["deplete3", "aerate3"]) $(id).onclick = () => {
         for (const w of tank.water) w.oxygen = id === "deplete3" ? 0.04 : 0.93;
@@ -227,6 +309,8 @@ function observatory({$, volume, current, detail, row, icon}) {
     needDraw = false;
     if (!read) return;
     $("chamberClock").textContent = `${tank.time.toFixed(1)} s  /  ${tank.cells.length} lives`;
+    $("flowDevice").textContent = solver;
+    $("flowStats").textContent = `64 x 36 x 20 / ${tank.solves} solves / ${gpuSteps} GPU this session`;
     const c = focus, k = c?.kind;
     $("follow3").disabled = !c || c.dead;
     $("tree3").disabled = !c;
@@ -241,15 +325,19 @@ function observatory({$, volume, current, detail, row, icon}) {
           row("Depth / pitch", `${round(c.z)} &micro;m / ${round(c.pitch * 180 / Math.PI)}&deg;`) +
           row("Body / gut C", `${c.mass.toFixed(4)} / ${c.gut.mass.toFixed(4)}`) + row("Meals / offspring", `${c.meals} / ${c.offspring}`);
         if (k === 9 || k === 8) text += row("Molts", c.molts);
-        if (k >= 5) text += row(k === 10 ? "Bud" : "Brood", c.brood.mass.toFixed(4) + " C");
-        if (k < 2) text += row("Division threshold", percent(c.mass / (2 * c.s.quota))) + track(c.mass / (2 * c.s.quota), c.s.color);
+        if (k >= 5) text += row("Life stage", c.stage) + row(k === 10 ? "Bud" : "Brood", c.brood.mass.toFixed(4) + " C") +
+          row("Development", Chamber.embryo(c)) + track(c.development, c.s.color);
+        if (c.partner) text += row("Green symbionts", c.partner.mass.toFixed(4) + " C") + row("Sugar to host", c.sugar.toFixed(4) + " C");
+        if (c.epibiont) text += row("Attached ciliates", c.epibiont.mass.toFixed(4) + " C") + row("Rods filtered", c.filtered);
+        if (k < 2) text += row("Division threshold", percent(c.mass / (2 * c.quota))) + track(c.mass / (2 * c.quota), c.s.color);
       }
     } else text = "<p>No survivors of that type. Try another species or restart the chamber.</p>";
     $("animalData").innerHTML = text;
     const event = guide ? story : tank.events.find(e => /caught|released|budded|shed|dormancy/.test(e.text)) || tank.events[0];
     $("chamberCaption").textContent = event ? `${event.time.toFixed(1)} s / ${event.text}.` +
       (guide && c ? ` ${c.s.note}` : "") : guide ? "Waiting for a capture, molt or birth..." :
-      "The cast includes six animals, two independent bacterial populations and three protist groups. Look for the branching fungus on the leaf.";
+      window3 ? `${tank.source} is marked. Resume or step +1 s, then open Nutrients to follow the label.` :
+        "The cast includes six animals, two independent bacterial populations and three protist groups. Look for the branching fungus on the leaf.";
     if (tab === "tracer") {
       const f = element === "C" ? 1 : Limnology[element], {tag, groups} = tank.inventory();
       let html = row("Source", tank.source) + row("Recovered", `${percent(tag / tank.label)} / ${fmt(f * tag)} ${element}`);
@@ -263,10 +351,10 @@ function observatory({$, volume, current, detail, row, icon}) {
       const n = tank.counts;
       $("tankData").innerHTML = row("Divisions / captures", `${n.divisions} / ${n.meals}`) +
         row("Dormant / awakenings", `${tank.cells.filter(c => c.dormant).length} / ${n.wakes}`) +
-        row("Leaf / fungi", `${fmt(tank.leaf.mass)} / ${fmt(tank.fungus.mass)} C`) +
+        (window3 ? row("Material error", tank.peak.toExponential(2)) : row("Leaf / fungi", `${fmt(tank.leaf.mass)} / ${fmt(tank.fungus.mass)} C`)) +
         row("Roll amplitude", `${fmt(tank.plume)} &micro;m/s`) +
         row("Bubbles / vented", `${tank.bubbles.length} / ${n.vents}`) +
-        row("Oxygen at leaf", percent(tank.water[Chamber.at(tank.leaf)].oxygen));
+        row(window3 ? "Local oxygen" : "Oxygen at leaf", percent(tank.water[Chamber.at(window3 && c ? c : tank.leaf)].oxygen));
     }
   }
 
@@ -276,6 +364,7 @@ function observatory({$, volume, current, detail, row, icon}) {
   }
   function changeSource(rebuild) {
     $("recordSource").value = source;
+    if (window3) { $("recordSource").disabled = true; $("recordSource").selectedOptions[0].text = "Pond window"; }
     $("recordSource").onchange = e => {
       source = e.target.value;
       subject = source === "chamber" ? focus?.id : null;
@@ -494,7 +583,10 @@ function observatory({$, volume, current, detail, row, icon}) {
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   }
   function advance() {
-    tank.step(); film.capture(tank);
+    if (pending?.result) gpuSteps++;
+    tank.step(pending?.result);
+    pending = null;
+    film.capture(tank);
     if (guide && tank.time - lastStory >= 4 && tank.tick % 5 === 0) {
       const recent = tank.events.filter(e => e.time > lastStory && e.time >= tank.time - 4 && e.id !== focus?.id);
       const pick = recent.find(e => /shed|budded|released|resumed/.test(e.text) && byId(e.id)) ||
@@ -514,7 +606,7 @@ function observatory({$, volume, current, detail, row, icon}) {
     if (ambient()) {
       if (running) elapsed += delta * speed;
       let n = 0;
-      while (running && elapsed >= Chamber.dt && n++ < 12) { elapsed -= Chamber.dt; advance(); }
+      while (running && elapsed >= Chamber.dt && n++ < 12 && ready()) { elapsed -= Chamber.dt; advance(); }
       elapsed = min(elapsed, 0.35);
       if (needDraw || now >= nextRead) {
         render(now >= nextRead);
@@ -537,5 +629,17 @@ function observatory({$, volume, current, detail, row, icon}) {
       }
     }
   }
-  return {show, paint, capture};
+  function restore(drop) {
+    pending = story = subject = null;
+    tank = drop;
+    running = guide = follow = false;
+    stamp = elapsed = lastStory = gpuSteps = 0;
+    camera.home();
+    pondReel = new Chronicle.Reel();
+    capture();
+    film = new Chronicle.Reel(true);
+    focus = tank?.cells.find(c => c.kind === 9) || tank?.cells[0];
+    if (tank) film.capture(tank);
+  }
+  return {show, paint, capture, dive, restore, snapshot: () => window3 ? null : tank, refining: () => !!window3};
 }

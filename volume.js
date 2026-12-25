@@ -187,12 +187,14 @@ const PondVolume = (() => {
       if (this.layers[0].basin.dye && !(abs(1 - dye) < 1e-9)) throw Error("Unbalanced volume tracer");
     }
 
-    // Only the front section owns the WebGPU device. A camera change never
-    // changes numerical methods. Yield between CPU sections on large runs.
+    // All sections share one GPU queue. Without hardware acceleration, the
+    // optional CPU worker handles the front section and the others run here.
     step(engine, deadline = Infinity) {
       if (this.layers.length < this.size) return false;
       while (this.cursor < this.size) {
-        if (!this.cursor && engine) {
+        if (this.size > 1 && engine?.gpu) {
+          if (!engine.stepSection(this.layers, this.cursor)) return false;
+        } else if (!this.cursor && engine) {
           if (!engine.step()) return false;
         } else this.layers[this.cursor].step();
         this.cursor++;

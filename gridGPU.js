@@ -155,11 +155,16 @@ fn light(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) y
   }
 
   async function device() {
-    const adapter = await navigator.gpu?.requestAdapter();
+    let adapter = await navigator.gpu?.requestAdapter({powerPreference: "high-performance"});
+    if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) {
+      adapter = await navigator.gpu?.requestAdapter();
+    }
     if (!adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) {
       throw Error("No hardware WebGPU adapter");
     }
-    return adapter.requestDevice();
+    const info = adapter.info || {};
+    const label = info.description || [info.vendor, info.architecture].filter(Boolean).join(" ") || "Hardware GPU";
+    return adapter.requestDevice({label});
   }
 
   class Compute {
