@@ -27,7 +27,7 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
     $("reachName").textContent = r.name;
     $("reachName").style.color = r.color;
     $("reachNote").textContent = r.note;
-    $("station").textContent = `Station 0${j + 1}  /  ${j * span / 1000} - ${(j + 1) * span / 1000} mm`;
+    $("atlasStation").textContent = `Station 0${j + 1}  /  ${j * span / 1000} - ${(j + 1) * span / 1000} mm`;
     $("taxa").replaceChildren();
     $("releaseWest").disabled = !j;
     $("releaseEast").disabled = j === reaches.length - 1;
@@ -44,7 +44,7 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
       </div>
       <div class="labGrid atlasGrid">
         <section>
-          <div id="station"></div>
+      <div id="atlasStation"></div>
           <div class="ends"><strong id="reachName"></strong><button id="visitReach">Visit ${icon("chev")}</button></div>
           <p id="reachNote"></p>
           <div id="habitatStats"></div>
@@ -194,6 +194,10 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
       $("localLens").disabled = !r.taxa.size;
     }
     $("litter").innerHTML = row(`${r.leaves} ${r.leaves === 1 ? "leaf" : "leaves"} / film`, `${r.litter.toFixed(2)} / ${r.film.toFixed(2)} C`);
+    if (r.leaves) {
+      const fungi = basin.leaves.reduce((v, l) => v + (zone(l.x) === active ? l.fungus : 0), 0);
+      $("litter").innerHTML += row("Fungal tissue", `${fungi.toFixed(3)} C`);
+    }
     $("visitLeaf").disabled = !r.leaves;
     $("leafNote").textContent = world.closed ? "Automatic leaf fall and spring exchange are off." :
       "Stir at the bed to lift a leaf. Its film travels with it.";

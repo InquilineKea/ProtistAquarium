@@ -70,6 +70,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21h15M12 18a7 7 0 0 0 2-14M3 17h10M5 11l5-9 5 3-5 9zM6 13l-1 2"/><circle cx="15" cy="7" r="2"/></svg>
       <span>Micro lab</span>
     </button>
+    <button class="glass" id="observatory" aria-haspopup="dialog" title="Observatory (O)" aria-label="Observatory">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-33 12 12)"/><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg>
+      <span>Observatory</span>
+    </button>
     </div>
     <div id="layerKey" hidden></div>
     <div id="timeline" class="glass bar">
@@ -110,6 +114,14 @@
     </aside>
     <div id="notice" role="status" hidden></div>
   </main>
+  <dialog id="studio" aria-labelledby="studioTitle">
+    <div class="studioHead">
+      <h2 id="studioTitle">Observatory</h2>
+      <div id="studioTabs" role="group" aria-label="Observatory stations"></div>
+      <button id="leaveStudio" aria-label="Return to pond" title="Return to pond"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="station"></div>
+  </dialog>
   <script src="multiscale.js"></script>
   <script src="limnology.js"></script>
   <script src="physiology.js"></script>
@@ -137,6 +149,11 @@
   <script src="atlas.js"></script>
   <script src="depthLab.js"></script>
   <script src="microLab.js"></script>
+  <script src="chamber.js"></script>
+  <script src="chamberView.js"></script>
+  <script src="fieldTrials.js"></script>
+  <script src="chronicle.js"></script>
+  <script src="observatory.js"></script>
   <script src="aquarium.js"></script>
 </body>
 </html>

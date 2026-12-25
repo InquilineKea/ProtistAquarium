@@ -173,6 +173,7 @@
         <select id="habitat" aria-label="Filter protists by habitat or rarity">
           <option value="">All habitats</option><option value="east">Eastern additions (11)</option>${habitats.map(h => `<option>${h}</option>`).join("")}
           <option value="rare">Rare at start (1 or 2)</option>
+          <option value="founders">30 new founders</option>
         </select>
       </div>
       <input type="search" id="search" placeholder="Search by name, group or role" aria-label="Search by name, group or role">
@@ -191,7 +192,7 @@
         const kind = s.animal ? "Animal" : s.bacterium ? "Bacteria" : !s.diet ? "Plants" : "Protists";
         if ((add && (!s.diet || s === bear)) || (category !== "All" && category !== kind)) continue;
         if (recent && !additions.includes(s)) continue;
-        if (habitat === "rare" ? !(s.count <= 2) : habitat === "east" ? !s.eastOnly : habitat && s.habitat !== habitat) continue;
+        if (habitat === "founders" ? !s.rare : habitat === "rare" ? !(s.count <= 2) : habitat === "east" ? !s.eastOnly : habitat && s.habitat !== habitat) continue;
         if (![s.name, s.group, s.role, kind, s.habitat].join(" ").toLowerCase().includes(match)) continue;
         const entry = document.createElement("button");
         const n = s === bear ? 1 : s.bacterium ? world.food.filter(p => p.s === s).length :
@@ -288,6 +289,7 @@
       </div>` : ""}
       ${s.habitat ? row("Typical habitat", s.habitat) : ""}
       <div id="individual"></div>
+      ${c?.lineage ? `<button class="wide" id="ancestry">${icon("net")}Life history &amp; family tree</button>` : ""}
       ${cellular && !s.bacterium ? `<button id="expose" class="wide">${icon("drop")}Release plastic nearby</button>` : ""}
       <button class="wide" id="pairView" hidden>${icon("pair")}Watch encounter</button>
       <div id="lastContact" hidden></div>
@@ -302,6 +304,7 @@
       <p>Energy source: ${eats.join(", ")}.${enemies.length ? "<br>Prey of: " + enemies.join(", ") + "." : ""}</p>
       <div id="local"></div></div>`, back);
     $("actualMeals").onclick = () => lab.web(s.name);
+    if ($("ancestry")) $("ancestry").onclick = () => studio.show("family", c);
     if (cellular) Microscopy.bind(() => { dirty = true; });
     if ($("organelleLabels")) $("organelleLabels").onclick = () => {
       const btn = $("organelleLabels");
@@ -518,12 +521,14 @@
     Optics.traces($("cellTrace"), cellTrace, ["atp", "potential"], 1, true);
     let html = row("ATP synthesis", `${m.synthesis.toFixed(3)} /s`) +
       row("Oxygen index", pct(c.oxygen)) + row("Respiration", `${c.respiration.toFixed(4)} C/s`);
+    html += meter("Cell damage", c.damage, "#f8948d") + row("Lysosome fusions", c.fusions);
+    if (c.powerhouses) html += row("Local potentials", c.powerhouses.map(p => pct(p.potential)).join(" / "));
     if (c.intake && !c.dispersal) html += row("Mouth inflow", `${world.water.intakeAt(c, {}).inward.toFixed(1)} &micro;m/s`);
     if (c.s.diet.length) {
       html += `<h3>Food vacuoles &middot; ${c.mealBags.length}</h3>`;
       html += c.mealBags.length ? c.mealBags.map(b =>
         meter(`${b.name} / pH ${b.ph.toFixed(1)}`, b.progress, b.fused ? "#ff9bc9" : "#ffe1f2") +
-        `<small>${b.fused ? "Lysosome fused" : "Acidifying"} &middot; ${b.remaining.toFixed(3)} C left</small>`).join("") :
+        `<small>${b.fused ? "Lysosome fused" : b.transit ? "Oral transit" : "Acidifying / docking " + pct(b.dock)} &middot; ${b.remaining.toFixed(3)} C left</small>`).join("") :
         "<small>No meal inside. Offer food to try a capture.</small>";
     }
     if (c.vacuoles) {
@@ -1323,6 +1328,8 @@
   }
   chooseSection(0);
   const depth = depthLab({volume, current: () => world, choose: chooseSection, $, open, close, detail, row, icon, clock, changeLayer, invalidate, encounters});
+  const studio = observatory({$, volume, current: () => world, detail, row, icon});
+  $("observatory").onclick = () => studio.show("chamber");
   $("depth").onclick = () => toggle("depth", depth.show);
   $("microLab").onclick = () => toggle("microLab", micro.show);
   $("atlas").onclick = () => toggle("atlas", () => atlas.show());
@@ -1377,12 +1384,14 @@
   };
   window.onresize = () => { view.resize(); dirty = true; };
   window.onkeydown = e => {
+    if ($("studio").open) return;
     if (volume.layers.length < volume.size) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
       close(); setMode("inspect"); $("speeds").hidden = true; $("speed").setAttribute("aria-expanded", "false"); return;
     }
     if (e.target.matches("input, select")) return;
+    if (e.key.toLowerCase() === "o") $("observatory").click();
     if (e.key === " " && !e.repeat) { e.preventDefault(); pause(); }
     const name = {b: "microLab", g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
     if (name) $(name).click();
@@ -1439,6 +1448,13 @@
       requestAnimationFrame(frame);
       return;
     }
+    if ($("studio").open) {
+      studio.paint(now);
+      last = sampleTime = now;
+      sampleTick = volume.tick;
+      requestAnimationFrame(frame);
+      return;
+    }
     if (!paused) debt += Math.min(0.1, (now - last) / 1000) * speed;
     last = now;
     let iterations = 0;
@@ -1447,6 +1463,7 @@
     const frameBudget = 24 * Math.max(1, Math.min(3, speed));
     while (!paused && debt >= STEP && iterations < 6 && (!iterations || performance.now() - started < frameBudget)) {
       if (!volume.step(engine, started + frameBudget)) break;
+      studio.capture();
       debt -= STEP; iterations++;
     }
     if (!paused && now - sampleTime >= 1000) {
@@ -1473,6 +1490,9 @@
   }
   if (params.get("paused") === "1") pause();
   if (volume.size === 1 && params.get("lab") === "micro") micro.show();
+  if (volume.size === 1 && ["chamber", "family", "tracer", "replay", "trials"].includes(params.get("lab"))) {
+    studio.show(params.get("lab"));
+  }
   instruments();
   frame(last);
 })();

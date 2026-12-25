@@ -71,7 +71,7 @@ const Watershed = (() => {
       const bed = this.ground(x) - 22;
       const id = ++this.leafId, mass = 3 + (id % 4) * 0.48;
       this.leaves.push({x, y: min(bed, max(42, y)), id, a: 0.35 * sin(id * 7),
-        age: 0, mass, initial: mass, film: colonized, settled: y >= bed - 2, bites: 0});
+        age: 0, mass, initial: mass, film: colonized, fungus: 0, settled: y >= bed - 2, bites: 0});
       this.lake.input(this.world, "leaf fall", mass + colonized);
       return true;
     }
@@ -103,6 +103,16 @@ const Watershed = (() => {
       // Aerobic colonizers oxidize part of their uptake. The surviving
       // fraction is real grazeable carbon carried by the leaf, not the grid.
       const oxygen = w.o[i] / (0.12 + w.o[i]);
+      // Hyphae invest leaf carbon in tissue, release soluble products and
+      // consume oxygen. Turnover feeds the particulate pool.
+      const decay = min(l.mass, temp * (0.004 + 0.085 * l.fungus) * oxygen, w.o[i] / 0.24);
+      const turnover = l.fungus * -Math.expm1(-0.012 * temp);
+      l.mass -= decay;
+      l.fungus += 0.32 * decay - turnover;
+      w.carbon[i] += 0.44 * decay;
+      w.pom[i] += turnover;
+      w.o[i] = max(0, w.o[i] - 0.24 * decay);
+      w.release(i, 0.24 * decay);
       const used = min(l.mass, w.o[i] / 0.62, temp * (0.009 + 0.034 * l.film) * oxygen);
       const shed = l.film * -Math.expm1(-temp * 0.011);
       l.mass -= used;
@@ -111,8 +121,8 @@ const Watershed = (() => {
       w.o[i] = max(0, w.o[i] - 0.62 * used);
       w.release(i, 0.62 * used);
       if (l.mass <= 0.09) {
-        w.pom[i] += l.mass + l.film;
-        l.mass = l.film = 0;
+        w.pom[i] += l.mass + l.film + l.fungus;
+        l.mass = l.film = l.fungus = 0;
         l.dead = true;
       }
     }

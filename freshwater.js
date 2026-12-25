@@ -177,6 +177,77 @@ function freshwater(taxon, types) {
   types.Bursaria.diet.push("Stylonychia", "Phacus", "Gonium");
   types.Amoeba.diet.push("Pinnularia", "Cosmarium", "Peranema", "Scenedesmus");
   types.Actinosphaerium.diet.push("Trachelomonas", "Mallomonas", "Peranema");
+
+  // Single founders. Use the existing feeding, defense, pumping, and
+  // reproduction rules rather than giving every newcomer the same diet.
+  const rare = (name, group, role, color, r, speed, diet, info, traits) =>
+    taxon(name, group, role, color, r, speed, 1, diet, info, {rare: true, ...traits});
+  const ciliates = ["Tetrahymena", "Colpoda", "Cyclidium"];
+  const film = ["Bacteria", "Fine detritus"];
+  rare("Spathidium", "Haptorian ciliate", "Raptorial hunter", "#f4be94", 64, 23, ciliates,
+    "A broad anterior blade meets prey head first. A successful grip is followed by a brief handling period.", {hunter: true, siphon: 1.7, frontal: true});
+  rare("Teuthophrys", "Predatory ciliate", "Large hunter", "#ffd8b4", 116, 13, [...ciliates, "Paramecium", "Euglena"],
+    "A large raptorial mouth handles ciliates and swimming algae. Compare pursuit times with Spathidium.", {hunter: true, siphon: 3.1});
+  rare("Legendrea", "Haptorian ciliate", "Boundary hunter", "#e4a6a4", 48, 9, tiny,
+    "An unusual tentacled hunter from oxygen-poor sediments. The model combines an oxygen band with extended capture reach.", {hunter: true, rays: true, oxygenBand: 0.12, oxygenHalf: 0.026});
+  rare("Climacostomum", "Heterotrich ciliate", "Defended grazer", "#c6eba8", 92, 17, [...bacteria, ...algae, ...tiny],
+    "A large ciliate with defensive cortical vesicles. The generic discharge model represents deterrence, not the chemistry of its toxin.", {grazer: true, trichocysts: true});
+  rare("Stichotricha", "Hypotrich ciliate", "Tube dweller", "#d7d4ff", 49, 0, film,
+    "A tube anchors the cell while a mild intake current brings food toward its exposed front.", {anchor: true, rigid: true, tube: true, pump: 37});
+  rare("Carchesium", "Colonial peritrich ciliate", "Contractile colony", "#abefdb", 59, 0, film,
+    "A branching peritrich on a contractile stalk. The zooids share one feeding budget and one recoil response here.", {anchor: true, colony: true, branched: true, pump: 94});
+  rare("Zoothamnium", "Colonial peritrich ciliate", "Synchronized colony", "#97d8fc", 67, 0, film,
+    "A freshwater colonial form with a continuous contractile system. The entire branching colony responds to neighboring pulses.", {anchor: true, colony: true, branched: true, relay: true, pump: 110});
+  rare("Opercularia", "Peritrich ciliate", "Sessile filter", "#abecd5", 38, 0, film,
+    "A rigid support bears feeding zooids. Compare its response to stirring with a coiling colony.", {anchor: true, rigid: true, colony: true, pump: 56});
+  rare("Urostyla", "Hypotrich ciliate", "Sediment walker", "#eab487", 68, 11, [...bacteria, "Navicula", ...tiny],
+    "Bundles of cilia support walking over the film. Crawling exposes attached food under the slime.", {cirri: true, bottom: true});
+  rare("Lembadion", "Peniculid ciliate", "Algal grazer", "#c3def2", 52, 21, ["Cryptomonas", "Phacus", "Chlamydomonas", "Cyclotella"],
+    "An unusually large oral field captures motile algae as well as small diatoms.", {algalGrazer: true});
+  rare("Urotricha", "Prostome ciliate", "Jumping grazer", "#f3d885", 19, 28, ["Spumella", ...algae],
+    "Rapid jumps can remove this small grazer from a predator's capture field.", {jumper: true, algalGrazer: true});
+  rare("Condylostoma", "Heterotrich ciliate", "Litter omnivore", "#f4bea9", 91, 12, [...film, ...tiny],
+    "Moves along sunken leaves, collecting organic debris and small cells in a large oral groove.", {woodland: true, bottom: true, scavenger: true});
+  rare("Acanthocystis", "Centrohelid", "Green ambusher", "#c5f989", 31, 0.3, ["Chlorella", ...tiny],
+    "A spiny ambusher represented by a green symbiotic form. Retained algae help support its extended projections.", {rays: true, host: true, photo: 0.55});
+  rare("Nuclearia", "Filose amoeba", "Surface grazer", "#f6ce9f", 23, 4, ["Bacteria", "Chlorella", "Bodo"],
+    "Fine projections explore films and detrital patches. This low-profile grazer follows the bed.", {bottom: true, filose: true});
+  rare("Chrysamoeba", "Golden amoeboid alga", "Mixotroph", "#ffd56b", 22, 4, bacteria,
+    "Golden plastids support carbon fixation in light, while lobes surround captured food.", {lobose: true, photo: 0.46});
+  rare("Pelomyxa", "Large lobose amoeba", "Low-oxygen scavenger", "#e6b994", 132, 3, ["Detritus", "Bacteria", "Navicula"],
+    "A silt-dwelling amoeba represented by a low oxygen requirement. Anaerobic symbiont chemistry is not resolved.", {bottom: true, lobose: true, scavenger: true, oxygenHalf: 0.022});
+  rare("Centropyxis", "Testate amoeba", "Grain-covered grazer", "#d59b6b", 44, 3, ["Navicula", ...bacteria],
+    "Mineral particles cover a protective test. Slow crawling brings the opening into contact with benthic algae.", {shell: "grains", bottom: true});
+  rare("Trinema", "Testate amoeba", "Scale-covered grazer", "#b3ccee", 17, 7, bacteria,
+    "An overlapping coat of fine scales shelters a small surface bacterivore.", {shell: "scales", bottom: true});
+  rare("Anthophysa", "Colonial chrysophyte", "Attached bacterivore", "#e9c083", 28, 0, bacteria,
+    "Stalked colorless chrysophytes intercept bacterial cells in a small feeding current.", {anchor: true, rigid: true, colony: true, pump: 26});
+  rare("Dinobryopsis", "Chrysophyte", "Golden swimmer", "#ecba4e", 12, 15, bacteria,
+    "A golden flagellate represented as a mixotroph that supplements photosynthesis by grazing.", {flags: 2, photo: 0.56, tax: 0.25});
+  rare("Rhabdomonas", "Colorless euglenid", "Osmotroph", "#c3e1cf", 19, 13, [],
+    "This colorless euglenid takes dissolved organics directly from the surrounding water.", {uptake: true, osmotroph: true, flags: 1});
+  rare("Lepocinclis", "Photosynthetic euglenid", "Rolling producer", "#92de52", 30, 17, [],
+    "A rigid green euglenid rolls as it swims up a light gradient.", {photo: 0.86, flags: 1, roll: true, tax: 0.63});
+  rare("Colacium", "Attached euglenid", "Sessile producer", "#a4e362", 15, 0, [],
+    "A stalked euglenid represented by its attached stage. Its modeled substrate is the bed rather than a moving host.", {photo: 0.8, bottom: true});
+  rare("Penium", "Desmid", "Elongate producer", "#aeda62", 50, 0.9, [],
+    "A cylindrical desmid with a patterned wall. Two green halves meet at the growth zone.", {photo: 0.88, bottom: true, banded: true});
+  rare("Pleodorina", "Colonial green alga", "Rolling colony", "#97ea71", 43, 10, [],
+    "A rolling green sphere with smaller cells at one pole. The colony shares reserves.", {colony: true, roll: true, tax: 0.52, photo: 0.91});
+  rare("Hydrodictyon", "Net-forming green alga", "Floating net", "#96ec8b", 104, 0, [],
+    "A small water-net fragment. Interlocking cells surround polygonal openings, and the whole fragment drifts together.", {colony: true, photo: 0.79, net: true});
+  rare("Botryococcus", "Colonial green alga", "Buoyant colony", "#e6ce6b", 40, 0, [],
+    "Oil-rich cells form clumps in a common matrix. A small upward velocity represents reduced bulk density.", {colony: true, photo: 0.72, float: true});
+  rare("Ankistrodesmus", "Green alga", "Needle bundle", "#aeec75", 33, 0, [],
+    "Bundles of narrow cells intercept light as they settle slowly through the water.", {photo: 0.81, sink: 0.35, needles: true});
+  rare("Gomphonema", "Stalked diatom", "Bed producer", "#e3b66a", 30, 0, [],
+    "A club-shaped diatom remains close to the film. Like other diatoms here, one daughter inherits the smaller valve.", {photo: 0.71, bottom: true});
+  rare("Nitzschia", "Pennate diatom", "Gliding producer", "#deb368", 46, 6, [],
+    "An elongated diatom alternates gliding directions along the bed, responding to the shape of the sediment.", {photo: 0.8, bottom: true, glide: true});
+  for (const c of Object.values(types).filter(t => t.rare)) {
+    if (c.r <= 42) types.Frontonia.diet.push(c.name);
+    else if (c.r <= 90 && !c.anchor) types.Bursaria.diet.push(c.name);
+  }
 }
 
 if (typeof module !== "undefined") module.exports = freshwater;

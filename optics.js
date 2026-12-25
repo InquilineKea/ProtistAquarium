@@ -44,7 +44,7 @@ const Optics = (() => {
     g.save();
     g.font = "bold 28px 'Trebuchet MS', sans-serif";
     g.shadowBlur = 7; g.shadowColor = "#04161e";
-    callout({x: 23, y: -19}, "Mitochondria", "#ffd491", false, 84);
+    if (c.powerhouses) callout(Specimens.mitochondrion(c.powerhouses[0]), "Mitochondria", "#ffd491", false, 84);
     callout(Specimens.waterSite(c, 0), "Water pump", "#94f8ff", true, 545);
     if (c.mealBags.length) callout(Specimens.mealSite(c, 0), "Food vacuole", "#ffbcdb", false, 545);
     g.restore();

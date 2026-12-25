@@ -13,6 +13,12 @@ const LifeCycles = (() => {
     const rand = world.heredity, {s} = c;
     c.broodC = 0;
     c.lineage = c.id;
+    c.born = world.time;
+    c.birthSection = world.section;
+    c.offspring = 0;
+    c.attacks = 0;
+    c.exposureTime = 0;
+    c.adaptation = 0.78 + 0.44 * (c.phase / (2 * Math.PI));
     c.pace = s.speed ? 0.88 + 0.24 * rand() : 1;
     c.vigilance = s.speed ? 0.85 + 0.30 * rand() : 1;
     if (s.matingTypes) {
@@ -31,6 +37,8 @@ const LifeCycles = (() => {
     child.lineage = parent.lineage;
     child.parent = parent.id;
     child.gen = parent.gen + 1;
+    parent.offspring++;
+    child.adaptation = bound(parent.adaptation + 0.035 * Math.sin(child.phase + parent.phase));
     const vary = trait => bound(trait + (world.heredity() - 0.5) * 0.035);
     if (parent.s.speed) {
       child.pace = vary(parent.pace);
@@ -153,7 +161,7 @@ const LifeCycles = (() => {
     detach(c);
     c.r = c.fullRadius;
     c.activity = "Dispersing";
-    world.die(host);
+    world.die(host, null, "Host depleted by " + c.s.name);
   }
 
   // Gonidia are funded by the mother's reserves, not by a visual timer.
@@ -178,11 +186,22 @@ const LifeCycles = (() => {
       world.totals.born++;
       world.contacts.note("broods", c, child, "released daughter", "The juvenile has its own carbon stores and inherited swimming traits.");
     }
-    world.die(c);
+    world.die(c, null, "Released daughters");
     c.fate = "Released two daughter colonies";
   }
 
-  return {initialize, inherit, receptive, pair, separate, conjugate, attach, detach, infect, brood, stage};
+  // Keep completed lives, not references to an entire graph of former prey.
+  function ended(world, c, predator, reason) {
+    const cause = predator ? `Eaten by ${predator.s.name}${predator.id ? " #" + predator.id : ""}` : reason;
+    world.archive.push({id: c.id, name: c.s.name, gen: c.gen, lineage: c.lineage, parent: c.parent,
+      born: c.born, age: c.age, section: world.section, birthSection: c.birthSection, meals: c.meals,
+      exposureTime: c.exposureTime, damage: c.damage, repairs: c.repairs,
+      lastMeal: c.lastMeal, attacks: c.attacks, pace: c.pace, vigilance: c.vigilance, adaptation: c.adaptation,
+      offspring: c.offspring, ended: world.time, cause});
+    if (world.archive.length > 1600) world.archive.splice(0, 160);
+  }
+
+  return {initialize, inherit, ended, receptive, pair, separate, conjugate, attach, detach, infect, brood, stage};
 })();
 
 if (typeof module !== "undefined") module.exports = LifeCycles;

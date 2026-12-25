@@ -72,6 +72,8 @@ const Specimens = (() => {
   }
 
   const ciliateAxes = {
+    Spathidium: [93, 38], Teuthophrys: [98, 67], Urotricha: [76, 65], Lembadion: [87, 60],
+    Condylostoma: [97, 32], Climacostomum: [98, 54], Urostyla: [97, 35],
     Colpidium: [91, 53], Cyclidium: [87, 47], Oxytricha: [98, 40], Urocentrum: [82, 72],
     Didinium: [88, 65], Blepharisma: [99, 32], Euplotes: [89, 61],
     Bursaria: [98, 54], Colpoda: [95, 64], Lacrymaria: [91, 53],
@@ -83,6 +85,9 @@ const Specimens = (() => {
     const col = s.color;
     const [a, b] = ciliateAxes[s.name] || [99, 42];
     const outline = {
+      Spathidium: "M85 -42 Q104 -39 89 34 Q41 19 -35 38 C-114 54 -122 -38 -35 -36Z",
+      Teuthophrys: "M91 -48 Q38 -85 -44 -58 C-119 -44 -114 42 -50 55 Q23 77 91 47 Q38 1 91 -48Z",
+      Lembadion: "M76 -38 Q10 -87 -68 -36 C-128 17 -44 86 35 49 Q94 30 76 -38Z",
       Colpidium: "M90,3 C77,-65 -61,-73 -88,-5 C-83,51 -16,70 26,35 Q3,6 90,3Z",
       Cyclidium: "M87,0 C61,-60 -71,-66 -87,0 C-78,49 34,74 87,0Z",
       Oxytricha: "M-99,1 Q-67,-56 68,-33 Q117,-21 91,11 Q65,45 -35,39 Q-95,27 -99,1Z",
@@ -554,7 +559,12 @@ const Specimens = (() => {
 
   function fixedFeeder(g, s, rand, count) {
     const col = s.color;
-    if (s.suctor) {
+    if (s.tube) {
+      membrane(g, oval(13, 0, 81, 31), col, rand);
+      nucleus(g, 11, 0, 15, 11, 0, "#b886ae", rand);
+      paint(g, path("M53 -41 Q-103 -44 -105 0 Q-103 44 53 41Z"), "#b88a6354", "#ecc49d", 2);
+      paint(g, oval(53, 0, 12, 40), "#ffd69019", "#ffd696", 1.5);
+    } else if (s.suctor) {
       membrane(g, path("M-74,0 Q-41,-89 31,-60 Q85,-45 62,0 Q85,45 31,60 Q-41,89 -74,0Z"), col, rand);
       for (const side of [-1, 1]) for (let k = 0; k < 11; k++) {
         const a = side * (0.14 + 0.106 * k), r = 116 + rand() * 62;
@@ -687,7 +697,19 @@ const Specimens = (() => {
       paint(g, oval(x, y, a * 0.74, b * 0.75, tilt), col + "85", "#dbffb6ba");
       bubble(g, x, y, Math.min(a, b) * 0.36, "#fffeae");
     }
-    if (s.name === "Scenedesmus") {
+    if (s.net) {
+      for (const [x, y] of [[0, 0], [0, 54], [0, -54], [-47, 27], [47, 27], [-47, -27], [47, -27]]) {
+        for (let j = 0; j < 6; j++) {
+          const a = (j + 0.5) * PI / 3;
+          unit(x + 27 * cos(a), y + 27 * sin(a), 16, 4, a + PI / 2);
+        }
+      }
+    } else if (s.needles) {
+      for (let j = -3; j <= 3; j++) unit(0, j * 8, 94 - Math.abs(j) * 6, 4, 0.12 * j);
+    } else if (s.banded) {
+      for (const sign of [-1, 1]) unit(sign * 46, 0, 46, 25);
+      for (let j = -14; j <= 14; j++) line(g, j * 6, -21, j * 6, 21, "#eaffc388", 1.6);
+    } else if (s.name === "Scenedesmus") {
       for (const j of [-3, -1, 1, 3]) unit(j * 21, 0, 19, 55);
       for (const x of [-1, 1]) for (const y of [-1, 1]) line(g, x * 65, y * 52, x * 99, y * 89, col, 3);
     } else if (s.name === "Gonium") {
@@ -789,8 +811,9 @@ const Specimens = (() => {
     g.fillStyle = radial(g, 0, 0, 149, [[0, s.color + "45"], [0.65, s.color + "12"], [1, s.color + "00"]]);
     g.fillRect(-150, -150, 300, 300);
     if (s.bacterium) microbe(g, s, rand);
-    else if (s.rigid) fixedFeeder(g, s, rand, count || 3);
-    else if (s.shell || s.digestiveCyst || s.name === "Raphidiophrys") amoeboid(g, s, rand);
+    else if (s.rigid || s.branched) fixedFeeder(g, s, rand, count || 3);
+    else if (s.filose || s.shell || s.digestiveCyst || s.name === "Raphidiophrys") amoeboid(g, s, rand);
+    else if (s.needles || s.banded) greenForm(g, s, rand);
     else if (s.flags) flagellate(g, s, rand);
     else if (s.group.includes("diatom") && s.name !== "Navicula") diatom(g, s);
     else if (s.name === "Cosmarium" || s.name === "Staurastrum" || (s.colony && s.name !== "Volvox")) greenForm(g, s, rand);
@@ -980,6 +1003,10 @@ const Specimens = (() => {
     return c.s.anchor ? {x: 26, y: 26} : {x: -52, y: 4};
   }
 
+  function mitochondrion(m) {
+    return {x: 43 * cos(m.phase), y: 21 * sin(m.phase)};
+  }
+
   function organelles(g, c, detailed) {
     if (c.s.name === "P. bursaria") {
       const rand = random(34);
@@ -998,11 +1025,14 @@ const Specimens = (() => {
         bubble(g, x, y, r, "#74f5ff");
         if (fill < 0.1 && c.pulses) paint(g, oval(x, y, 8 + fill * 85), null, "#adffffbb", 1.1);
       }
-      if (detailed) for (const [x, y, angle] of [[23, -19, 0.36], [-27, 17, -0.5], [2, -26, 0.14]]) {
+    }
+    if (detailed && c.powerhouses) {
+      for (const m of c.powerhouses) {
+        const {x, y} = mitochondrion(m);
         g.save();
-        g.translate(x, y); g.rotate(angle);
+        g.translate(x, y); g.rotate(m.phase + PI / 2);
         paint(g, oval(0, 0, 11, 4.7), "#3e261c", "#ffbb76", 1.1);
-        g.globalAlpha *= 0.1 + 0.9 * c.mito.potential;
+        g.globalAlpha *= 0.1 + 0.9 * m.potential;
         paint(g, oval(0, 0, 10, 4), "#e37323");
         paint(g, path("M-8,0 L-6,-2 L-4,2 L-2,-3 L0,3 L2,-3 L4,2 L6,-2 L8,0"), null, "#fff5a8", 1.3);
         g.restore();
@@ -1012,6 +1042,12 @@ const Specimens = (() => {
       const b = c.mealBags[j], f = b.progress;
       const {x, y} = mealSite(c, j);
       const r = (b.big ? 17 : 10) * (1 - 0.44 * f);
+      if (detailed && c.mito && !b.fused) {
+        const a = c.streaming + j * 2.4, gap = 1 - b.dock;
+        const px = x * b.dock - gap * 37, py = y * b.dock + gap * 18 * sin(a);
+        line(g, x, y, px, py, "#ff95ca85", 0.8);
+        bubble(g, px, py, 4.2, "#ff7dba");
+      }
       bubble(g, x, y, r, b.fused ? "#ffa6cc" : "#fff3e9");
       if (detailed) paint(g, oval(x, y, r + 1), null, b.fused ? "#ff96ca" : "#ffe1f2", 1.55);
       const bits = 1 + Math.floor(5 * (1 - f));
@@ -1289,5 +1325,5 @@ const Specimens = (() => {
     }
   }
 
-  return {draw, radial, line, oval, paint, plastic, plasticBody, mealSite, waterSite, cohort, mat, surface};
+  return {draw, radial, line, oval, paint, plastic, plasticBody, mealSite, waterSite, mitochondrion, cohort, mat, surface};
 })();

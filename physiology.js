@@ -15,6 +15,9 @@ const CellLife = (() => {
     c.oxygenDebt = 0;
     c.production = c.respiration = c.assimilation = 0;
     c.mito = s.rotifer ? null : {potential: 0.76, synthesis: 0, restrictedUntil: 0};
+    c.damage = c.streaming = c.repairs = c.fusions = 0;
+    c.powerhouses = c.mito && !s.colony && (s.group.includes("ciliate") || s.lobose || s.name === "Amoeba") ?
+      [0, 1, 2].map(j => ({phase: phase + j * TAU / 3, potential: 0.76, wear: 0})) : null;
     c.waterLoad = 0;
     c.intake = s.anchor && !s.suctor ? {inward: 0, across: 0, load: 0, delivery: 1} : null;
     c.swim = 0;
@@ -58,7 +61,7 @@ const CellLife = (() => {
     c.mealBags.push({
       name: prey.s.name, color: prey.s.color || "#ffe697", progress: 0,
       duration: big ? 5 + 8 * size : 3.9, yieldC, remaining: yieldC, big,
-      ph: 7.1, fused: false, transit: groove ? 1 : 0
+      ph: 7.1, fused: false, transit: groove ? 1 : 0, dock: 0
     });
     // Mouth recovery is separate from intracellular digestion.
     c.gut = big ? 1.8 + 5.8 * size : c.s.nano ? 0.28 : c.s.grazer ? 0.43 : 0.74;
@@ -82,8 +85,11 @@ const CellLife = (() => {
         const drop = min(bag.ph - 4.8, 10 * step * pumping);
         c.atp = max(0, c.atp - 0.006 * drop);
         bag.ph = min(7.1, bag.ph - drop + 1.2 * step * (1 - pumping));
-        bag.fused = bag.ph <= 5.4;
-        bag.progress = bag.fused ? 0.18 : 0.18 * (7.1 - bag.ph) / 1.7;
+        // Acidification and motor transport are both necessary for fusion.
+        bag.dock = min(1, bag.dock + step * 5.8 * pumping / (1 + c.damage));
+        bag.fused = bag.ph <= 5.4 && bag.dock >= 1;
+        if (bag.fused) c.fusions++;
+        bag.progress = bag.fused ? 0.18 : 0.18 * min(1, (7.1 - bag.ph) / 1.7);
       } else {
         bag.progress = min(1, before + step * fraction(c.atp / 0.48));
         bag.ph += (6.9 - bag.ph) * min(1, 2.8 * step);
@@ -170,12 +176,32 @@ const CellLife = (() => {
     const work = s.speed ? min(2, Math.abs(c.swim) / s.speed) : c.intake ?
       c.ext * min(1, c.motor) * (1 + 0.75 * c.intake.load) * (c.zooids ? c.zooids / 3 : 1) : 0;
     const demand = dt * rate * (0.0033 + 0.0018 * work + 0.00045 * c.mealBags.length +
+      0.0018 * max(0, c.adaptation - 1) + 0.001 * c.damage +
       (c.division || c.mate ? 0.002 : 0) + (c.pursuit ? 0.002 : 0) + (c.held ? 0.0025 : 0) +
       0.0008 * c.symbionts + 0.0006 * max(0, c.vigilance - 1));
-    const aerobic = w.o[i] / (w.o[i] + (s.oxygenHalf ?? 0.145));
+    const aerobic = w.o[i] / (w.o[i] + (s.oxygenHalf ?? 0.145) / c.adaptation);
     if (c.contactStress) c.contactStress *= Math.exp(-dt / 9);
     const stress = 1 / (1 + 12 * w.nh3[i] + 8 * w.sulfide[i] + 7 * w.pollutant[i] + 2 * c.contactStress);
-    const capacityATP = dt * 0.0113 * rate * aerobic * stress * (1.45 - 1.05 * c.atp);
+    let capacityATP = dt * 0.0113 * rate * aerobic * stress * (1.45 - 1.05 * c.atp);
+    if (c.mito) {
+      const load = (1 - stress) + max(0, 0.25 - aerobic) + max(0, c.waterLoad - 0.5) * 0.12;
+      if (load > 0.15) c.exposureTime += dt;
+      const repair = min(c.damage, dt * rate * 0.014 * c.atp, c.atp / 0.12);
+      c.atp -= repair * 0.12;
+      c.repairs += repair;
+      c.damage = fraction(c.damage - repair + dt * rate * (0.049 * load + 0.00008 * c.age));
+      c.streaming += dt * rate * c.atp / (1 + c.damage);
+      if (c.powerhouses) {
+        let wear = 0;
+        for (const m of c.powerhouses) {
+          m.wear = fraction(m.wear + dt * (0.21 * c.damage * (1 + 0.45 * sin(m.phase)) - 0.2 * c.atp * m.wear));
+          m.phase += dt * 0.56 * c.atp * (1 - m.wear);
+          m.potential += min(1, dt * 6) * (c.mito.potential * (1 - m.wear) - m.potential);
+          wear += m.wear;
+        }
+        capacityATP *= 1 - 0.22 * wear;
+      }
+    }
     const substrate = min(max(0, c.energy), w.o[i] / 1.32);
     const available = c.mito && c.age < c.mito.restrictedUntil ? 0 : min(substrate, capacityATP);
     const burned = respire(c, dt, rate, available, demand);

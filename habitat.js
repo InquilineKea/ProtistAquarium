@@ -214,6 +214,16 @@ const Habitat = (() => {
       for (const sign of [-1, 1]) line(g, x, 1, x + 17, sign * (24 - 0.16 * abs(x)), "#ffcc848a", 1.2);
     }
     g.clip(blade);
+    const branching = random(leaf.id * 431);
+    for (let j = 0; j < Math.min(24, 190 * leaf.fungus); j++) {
+      let x = branching() * 142 - 71, y = 0;
+      for (let n = 0; n < 7; n++) {
+        const next = x + 10 * (branching() - 0.4), b = y + (j % 2 ? 4 : -4);
+        line(g, x, y, next, b, "#fceecfae", 0.8);
+        if (n % 2) line(g, next, b, next - 7, b + 3, "#fceecf9d", 0.56);
+        x = next; y = b;
+      }
+    }
     for (let j = 0; j < 32 * (1 - ratio); j++) {
       paint(g, oval(rand() * 180 - 90, rand() * 60 - 30, 2 + 10 * rand(), 6 * rand()), "#131e1dc4", "#efd3996a", 0.8);
     }

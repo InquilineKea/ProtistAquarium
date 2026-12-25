@@ -403,6 +403,7 @@ const Pond = (() => {
       this.food = [];
       this.ripples = [];
       this.events = [];
+      this.archive = [];
       this.contacts = new contacts.Network(this);
       this.feeding = new trophic.Meals();
       this.history = [];
@@ -429,15 +430,18 @@ const Pond = (() => {
         c.energy = 0.78;
       }
       for (const s of species) {
-        while (this.counts[s.name] < s.west) this.scatter(s, false);
+        if (!s.rare) while (this.counts[s.name] < s.west) this.scatter(s, false);
       }
       for (const s of species) {
-        while (this.counts[s.name] < s.count) this.scatter(s, true);
+        if (!s.rare) while (this.counts[s.name] < s.count) this.scatter(s, true);
       }
       for (let j = 0; j < this.limits.patches; j++) this.sow();
       for (const s of rotifers.kinds) {
         for (let j = 0; j < s.count; j++) this.scatter(s);
       }
+      // Introduce the new founders last so the reference community and
+      // bacterial shading pattern stay comparable for an unchanged seed.
+      for (const s of species) if (s.rare) this.scatter(s);
       lake.initialize(this);
       this.water.solve(this);
       this.census();
@@ -498,7 +502,7 @@ const Pond = (() => {
         withdraw: undefined, eggAge: undefined, eggSpines: undefined, exposure: undefined,
         spines: undefined, crown: undefined, parent: undefined, since: undefined,
         quarry: s.nano ? {} : null, bend: 0, signalAt: 0, refractory: 0, relayed: 0,
-        grains: 0, shell: 0, nextGrain: 0, zooids: s.name === "Epistylis" ? 2 : 0,
+        grains: 0, shell: 0, nextGrain: 0, zooids: s.name === "Epistylis" || s.branched ? 2 : 0,
         repair: 0, valve: 1, test: 0, bias: 0,
         clearance: s.bottom ? Math.max(r, base - y) : 0
       };
@@ -680,7 +684,7 @@ const Pond = (() => {
     }
 
     record(c, text) {
-      this.events.unshift({time: this.time, text: c.s.name + " " + text, c});
+      this.events.unshift({time: this.time, text: c.s.name + " " + text, c, x: c.x, y: c.y});
       if (this.events.length > 32) this.events.pop();
     }
 
@@ -688,14 +692,14 @@ const Pond = (() => {
       if (c.s.rigid && !c.s.colony) return;
       if (!c.dispersal && c.recoil <= 0 && c.ext > 0.88) {
         c.recoil = 0.5 + this.rand() * 0.48;
-        if (c.s.name === "Vorticella" || c.s.contractile) {
+        if (c.s.name === "Vorticella" || c.s.contractile || c.s.relay) {
           c.refractory = this.time + 3.2;
           c.signalAt = 0;
           // A short mechanical pulse travels locally, not an instantaneous
           // recursive contraction of an entire colony.
           for (const q of this.cells) {
             if (q === c || q.dead || q.dispersal || q.signalAt || q.refractory > this.time ||
-                !(q.s.contractile || q.s.name === "Vorticella")) continue;
+                !(q.s.contractile || q.s.name === "Vorticella" || q.s.relay)) continue;
             const d = Math.hypot(q.x - c.x, q.y - c.y);
             if (d < (c.s.contractile ? 217 : 128)) q.signalAt = this.time + 0.08 + d / 760;
           }
@@ -841,6 +845,7 @@ const Pond = (() => {
       c.sx = sx; c.sy = sy; c.touched = touched;
       c.patches = patches;
       if (s.grazer || s.seeker) c.foodAngle = foodX || foodY ? atan2(foodY, foodX) : null;
+      if (threat && threat !== c.fear) c.attacks++;
       c.fear = threat;
       if (s.leafGrazer) c.leaf = this.basin.forage(c);
       if (partner) cycles.pair(this, c, partner);
@@ -934,7 +939,7 @@ const Pond = (() => {
       else this.totals.filtered++;
     }
 
-    die(c, predator) {
+    die(c, predator, reason = "Recycled") {
       if (c.dead) return 0;
       if (c.shell || c.grains) {
         this.micro.column(c.x, this.water).grains += c.shell + c.grains;
@@ -953,6 +958,7 @@ const Pond = (() => {
         if (!predator) this.water.pom[this.water.cell(c.x, c.y)] += mass;
         return taken;
       }
+      cycles.ended(this, c, predator, reason);
       if (!c.s.rotifer) this.counts[c.s.name]--;
       if (!predator) {
         if (!c.s.rotifer) this.totals.lost++;
@@ -1005,7 +1011,7 @@ const Pond = (() => {
         const along = dx * cos(c.a) + dy * sin(c.a);
         const reach = (c.s.suctor ? 1.82 : 0.88) * c.r + p.r * 0.72;
         const facing = c.s.jaws ? c.crown > 0.8 && along > 0.32 * Math.hypot(dx, dy) :
-          specialist ? along >= -0.1 * p.r : !c.s.suctor || along > 0;
+          specialist ? along >= -0.1 * p.r : !(c.s.suctor || c.s.frontal) || along > 0;
         if (dx * dx + dy * dy < reach * reach && facing) {
           if (c.s.jaws && rotifers.deflect(this, c, p)) return false;
           if (p.held || p.pursuit) this.contacts.release(p, "The hunter became prey.");
@@ -1197,7 +1203,7 @@ const Pond = (() => {
         const drift = s.bottom ? 0.09 : 1;
         c.x += dt * (cos(c.a) * speed + drift * c.u + (c.sx || 0));
         c.y += dt * (sin(c.a) * speed + drift * c.v + (c.sy || 0) +
-          (s.sink ? lake.settling(r * 0.22, 4.7 * s.sink, this.waterTemperature) : 0));
+          (s.float ? -2.4 : s.sink ? lake.settling(r * 0.22, 4.7 * s.sink, this.waterTemperature) : 0));
         if (s.bottom) {
           c.clearance += dt * (r * 1.08 - c.clearance) * 0.052;
           c.y += dt * (ground(c.x) - c.clearance - c.y) * 1.6;
@@ -1401,7 +1407,7 @@ const Pond = (() => {
       if (c.leaf && this.tick % 6 === 0) this.basin.crop(c, c.leaf, life);
       if (this.tick % 6 === 0 && (s.filtersPOM || s.filmGrazer)) this.grazeField(c, 6 * dt);
       if (c.oxygenDebt > 14 || c.age > 420 + c.phase * 45) {
-        this.die(c);
+        this.die(c, null, c.oxygenDebt > 14 ? "ATP depletion" : "Senescence");
       } else if (s.rotifer) {
         rotifers.develop(this, c, dt, rate, cycles.inherit);
       } else if (c.mate || c.infection || s.parasite) {

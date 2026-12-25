@@ -31,7 +31,7 @@ const Limnology = (() => {
     for (const c of world.rotifers) if (!c.dead) bio += organic(c);
     for (const p of world.food) if (!p.dead) bio += p.mass;
     for (const plant of world.plants) bio += plant.mass;
-    for (const l of world.basin.leaves) bio += l.mass + l.film;
+    for (const l of world.basin.leaves) bio += l.mass + l.film + l.fungus;
     const nodes = w.transport.nodes;
     for (let j = 0; j < nodes.length; j++) {
       const i = nodes[j];
