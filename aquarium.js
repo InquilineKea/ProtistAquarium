@@ -1,0 +1,1139 @@
+"use strict";
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const canvas = $("pond"), panel = $("panel"), content = $("content");
+  const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+  const world = new Pond.World(), view = new Habitat(canvas);
+  const {clamp, ground, species, additions, flora, microbes, bear, rotifers, STEP} = Pond;
+  const mobile = () => window.innerWidth < 690;
+  const featured = ["Tokophrya", "Asterionella", "Vampyrella", "Loxodes", "Epistylis", "Chaos"].map(name => Pond.types[name]);
+  const catalogue = [...rotifers.kinds, ...featured, bear, ...microbes, ...Object.values(flora),
+    ...species.filter(s => !featured.includes(s)).sort((a, b) => a.name.localeCompare(b.name))];
+  const pad = n => String(Math.floor(n)).padStart(2, "0");
+  const clock = t => `${pad(t / 3600)}:${pad(t / 60 % 60)}:${pad(t % 60)}`;
+  const pct = x => Math.round(x * 100) + "%";
+  const hasPanel = () => !panel.hidden;
+  const pointers = new Map();
+  let mode = "inspect", chosen, selected, hover, pointer, drag, pinch, page, lastEvent;
+  let following = false, speed = 1, paused = false, dirty = true, timer, lastFeed = -1;
+  let foodType = "mixed";
+  let watched = null, sampleIndex = 0;
+
+  function toast(message) {
+    clearTimeout(timer);
+    $("notice").textContent = message;
+    $("notice").hidden = false;
+    timer = setTimeout(() => { $("notice").hidden = true; }, 2300);
+  }
+
+  function setMode(next, type) {
+    mode = next;
+    chosen = type;
+    hover = null;
+    for (const btn of document.querySelectorAll("[data-mode]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
+    }
+    const hint = $("hint");
+    hint.hidden = mode === "inspect";
+    hint.textContent = mode === "stir" ? "Drag to stir the water" :
+      mode === "feed" ? (foodType === "flake" ? "Tap to drop a food flake" : "Tap to scatter food") :
+      chosen ? `Tap to place ${chosen.name}${chosen.anchor ? " on the bed" : ""}` : "";
+    canvas.style.cursor = mode === "inspect" ? "grab" : "crosshair";
+    dirty = true;
+  }
+
+  function open(title, name, html, back) {
+    panel.classList.remove("microscope");
+    panel.classList.toggle("lab", name === "web" || name === "waterLab" || name === "atlas");
+    $("atlas").setAttribute("aria-expanded", String(name === "atlas"));
+    page = name;
+    if (page !== "watch") watched = null;
+    panel.querySelector("h2").textContent = title;
+    panel.hidden = false;
+    $("prev").hidden = !back;
+    $("prev").onclick = back || null;
+    content.innerHTML = html;
+    content.scrollTop = 0;
+    $("guide").classList.toggle("active", name === "guide");
+    $("encounters").classList.toggle("active", name === "encounters" || name === "watch");
+    $("settings").classList.toggle("active", name === "settings" || name === "seasons");
+    $("web").classList.toggle("active", name === "web");
+    $("waterLab").classList.toggle("active", name === "waterLab");
+    $("events").classList.toggle("active", name === "events");
+    $("help").classList.toggle("active", name === "help");
+    if (name !== "detail") { selected = null; following = false; }
+    dirty = true;
+  }
+
+  function close() {
+    panel.hidden = true;
+    $("atlas").setAttribute("aria-expanded", "false");
+    panel.classList.remove("microscope");
+    selected = page = watched = null;
+    following = false;
+    for (const id of ["guide", "settings", "encounters", "events", "help", "web", "waterLab"]) $(id).classList.remove("active");
+    dirty = true;
+  }
+
+  function toggle(name, show) {
+    if (page === name) close();
+    else { setMode("inspect"); show(); }
+  }
+
+  function centerOn(c) {
+    const point = c.plant ? c.points[Math.floor(c.points.length / 2)] : c;
+    view.cx = point.x + (hasPanel() && !mobile() ? Math.min(197, view.width * 0.21) / view.z : 0);
+    view.cy = point.y + (hasPanel() && mobile() ? panel.offsetHeight * 0.45 / view.z : 0);
+    view.constrain(); dirty = true;
+  }
+
+  function find(s) {
+    if (s === bear) return world.tardigrade;
+    const all = s.rotifer ? world.rotifers : s.bacterium ? world.food : s.diet ? world.cells : world.plants;
+    let best = Infinity, result;
+    for (const c of all) {
+      if (c.s !== s) continue;
+      const d = Math.hypot(c.x - view.cx, c.y - view.cy);
+      if (d < best) { best = d; result = c; }
+    }
+    return result;
+  }
+
+  function portrait(el, s, w, h) {
+    if (!s.diet) {
+      el.innerHTML = icon("leaf");
+      el.firstElementChild.classList.add("leafIcon");
+      return;
+    }
+    const c = document.createElement("canvas");
+    c.width = w * 2; c.height = h * 2;
+    c.style.width = w + "px"; c.style.height = h + "px";
+    const g = c.getContext("2d");
+    g.scale(2, 2);
+    const r = s.rays || s.trunk ? h * 0.2 : s.suctor || s.flags || s.rotifer ? h * 0.28 :
+      s.colony || s.bottom || s.name === "Micrasterias" ? h * 0.38 : Math.min(w * 0.36, h * 0.55);
+    Specimens.draw(g, {s, r, x: s.trunk ? w * 0.36 : w / 2, y: h / 2, phase: 0, ext: 1, a: s.anchor ? -0.91 : -0.38}, 0, 1.3);
+    el.append(c);
+  }
+
+  function guide(add = false, saved = {}) {
+    const tabs = add ? ["All", "Protists", "Bacteria", "Animal"] : ["All", "Protists", "Bacteria", "Plants", "Animal"];
+    const habitats = [...new Set([...species, ...rotifers.kinds].map(s => s.habitat))];
+    let category = saved.category || "All";
+    open(add ? "Add life" : "Field guide", add ? "add" : "guide", `
+      <p>${add ? "Choose a protist, rotifer or bacterial group, then tap the pond. Stalked cells and biofilms attach to the bed." :
+        `${species.length} protist types, ${microbes.length} bacterial groups, 3 rotifers, ${Object.keys(flora).length} kinds of vegetation and a rare water bear. Select a name to locate it.`}</p>
+      <div class="guideTabs">${tabs.map(tab => `<button aria-pressed="${category === tab}">${tab}</button>`).join("")}</div>
+      <div class="guideFilters">
+        <button id="newTaxa" aria-pressed="${!!saved.recent}">New &middot; ${additions.length}</button>
+        <select id="habitat" aria-label="Filter protists by habitat or rarity">
+          <option value="">All habitats</option><option value="east">Eastern additions (11)</option>${habitats.map(h => `<option>${h}</option>`).join("")}
+          <option value="rare">Rare at start (1 or 2)</option>
+        </select>
+      </div>
+      <input type="search" id="search" placeholder="Search by name, group or role" aria-label="Search by name, group or role">
+      <small id="matches" role="status"></small>
+      <div id="list"></div>`);
+    $("search").value = saved.query || "";
+    $("habitat").value = saved.habitat || "";
+    const filter = () => {
+      const match = $("search").value.trim().toLowerCase();
+      const recent = $("newTaxa").getAttribute("aria-pressed") === "true";
+      const habitat = $("habitat").value;
+      content.querySelector(".guideFilters").hidden = !["All", "Protists"].includes(category);
+      const list = $("list");
+      list.replaceChildren();
+      for (const s of catalogue) {
+        const kind = s.animal ? "Animal" : s.bacterium ? "Bacteria" : !s.diet ? "Plants" : "Protists";
+        if ((add && (!s.diet || s === bear)) || (category !== "All" && category !== kind)) continue;
+        if (recent && !additions.includes(s)) continue;
+        if (habitat === "rare" ? !(s.count <= 2) : habitat === "east" ? !s.eastOnly : habitat && s.habitat !== habitat) continue;
+        if (![s.name, s.group, s.role, kind, s.habitat].join(" ").toLowerCase().includes(match)) continue;
+        const entry = document.createElement("button");
+        const n = s === bear ? 1 : s.bacterium ? world.food.filter(p => p.s === s).length :
+          s.diet ? world.abundance(s) : world.plants.filter(p => p.s === s).length;
+        entry.className = "entry";
+        if (kind === "Protists") entry.dataset.taxon = s.name;
+        if (s.rotifer) entry.dataset.rotifer = s.name;
+        entry.innerHTML = `<span></span><span><strong>${s.name}</strong><small>${s === bear ? "Rare tardigrade" : s.role}</small></span>
+          <span class="count">${n}</span>${icon(add ? "plus" : "chev")}`;
+        portrait(entry.firstElementChild, s, 48, 43);
+        entry.onclick = () => {
+          if (add) { close(); setMode("add", s); }
+          else {
+            const state = {category, recent, habitat, query: $("search").value, scroll: content.scrollTop};
+            detail(find(s), s, true, () => guide(false, state));
+          }
+        };
+        list.append(entry);
+      }
+      $("matches").textContent = `${list.children.length} ${list.children.length === 1 ? "entry" : "entries"}  /  Counts in pond`;
+      if (!list.children.length) list.innerHTML = '<p class="muted">No matches. Try another habitat or search term.</p>';
+    };
+    for (const tab of content.querySelectorAll(".guideTabs button")) tab.onclick = () => {
+      category = tab.textContent;
+      for (const button of tab.parentElement.children) button.setAttribute("aria-pressed", String(tab === button));
+      $("search").value = "";
+      $("habitat").value = "";
+      $("newTaxa").setAttribute("aria-pressed", "false");
+      filter();
+    };
+    $("newTaxa").onclick = () => {
+      const b = $("newTaxa");
+      b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+      filter();
+    };
+    $("habitat").onchange = filter;
+    $("search").oninput = filter;
+    filter();
+    content.scrollTop = saved.scroll || 0;
+  }
+
+  function detail(c, s, locate = false, back = () => guide()) {
+    setMode("inspect");
+    selected = c;
+    const eats = s.diet?.map(name => name === "Bacteria" ? "bacteria" : name) || [];
+    if (s.filmGrazer) eats.push("biofilm");
+    if (s.leafGrazer) eats.push("leaf film");
+    if (s.source) eats.push(s.source);
+    if (s.photo || !s.diet) eats.unshift("light + nutrients");
+    if (s.uptake) eats.push("dissolved organics");
+    const enemies = [...species, ...rotifers.kinds, bear].filter(o => Pond.eats(o, s)).map(o => o.name);
+    const cellular = !!s.diet;
+    open(s.name, "detail", `
+      <div id="stage">
+        <div class="portrait" id="portrait">${cellular ? '<canvas id="lens" width="990" height="696" aria-label="Live microscope view"></canvas>' : ""}</div>
+        ${cellular ? `<div class="split labButtons"><button id="lensButton">${icon("expand")}Microscope</button>
+          ${s.diet.length ? `<button id="offer">${icon("feed")}${s.parasite ? "Offer host" : "Offer food"}</button>` : ""}</div>
+          <div class="lensOnly split">
+            <button id="vectors" aria-pressed="false">${icon("stir")}Flow</button>
+            ${s.habituates ? `<button id="tap">Tap</button>` : ""}
+            <button id="pulse">Stir</button>
+            <button id="freeze"></button>
+          </div>
+          <p class="lensOnly muted">${s.rotifer ? "Watch the beating crown, paired jaws and food moving through the gut." :
+            s.animal ? "Animal-aligned view. Watch the clawed legs and pumping pharynx." :
+            s.bacterium ? "Each marker stands for a patch of bacteria. This view shows a representative cell." :
+            "Cell-aligned view. Gold rims mark digesting food."} Arrows show the local current.</p>` : ""}
+      </div>
+      <div id="readings">
+      <div class="eyebrow" style="color:${s.color}">${s.group} &middot; ${s.role}</div>
+      ${s.habitat ? row("Typical habitat", s.habitat) : ""}
+      <div id="individual"></div>
+      ${cellular && !s.bacterium ? `<button id="expose" class="wide">${icon("drop")}Release plastic nearby</button>` : ""}
+      <button class="wide" id="pairView" hidden>${icon("pair")}Watch encounter</button>
+      <div id="lastContact" hidden></div>
+      <div class="split">
+        <button class="primary" id="track">${icon("home")}Follow</button>
+        ${cellular && s !== bear ? `<button id="introduce">${icon("plus")}Add life</button>` : ""}
+      </div>
+      <h3>Field notes</h3><p>${s.info}</p>
+      ${s.matingTypes ? `<p>This model uses ${s.matingTypes} mating types. Mature cells of different types can conjugate when food is scarce. Division inherits the resulting traits.</p>` : ""}
+      <h3>Food web</h3>
+      <button id="actualMeals" class="wide">${icon("net")}See observed meals</button>
+      <p>Energy source: ${eats.join(", ")}.${enemies.length ? "<br>Prey of: " + enemies.join(", ") + "." : ""}</p>
+      <div id="local"></div></div>`, back);
+    $("actualMeals").onclick = () => lab.web(s.name);
+    if ($("expose")) $("expose").onclick = () => lab.expose(selected);
+    if (cellular) {
+      if (!c) {
+        const g = $("lens").getContext("2d");
+        Specimens.draw(g, {s, r: s.rays ? 132 : 190, x: 495, y: 348, a: -0.28, phase: 0, ext: 1}, 0, 1);
+      }
+      if ($("introduce")) $("introduce").onclick = () => { close(); setMode("add", s); };
+      $("lensButton").onclick = () => {
+        const wide = panel.classList.toggle("microscope");
+        $("lensButton").innerHTML = wide ? `${icon("shrink")}Collapse` : `${icon("expand")}Microscope`;
+        content.scrollTop = 0;
+        dirty = true;
+      };
+      $("vectors").onclick = () => {
+        $("vectors").setAttribute("aria-pressed", String($("vectors").getAttribute("aria-pressed") !== "true"));
+        dirty = true;
+      };
+      $("pulse").onclick = () => {
+        if (!selected || selected.dead) return;
+        world.stir(selected.x + selected.r * 0.65, selected.y, 19, -9, true);
+        if (paused) toast("Resume to see the disturbance.");
+        dirty = true;
+      };
+      $("freeze").onclick = pause;
+      if ($("tap")) $("tap").onclick = () => {
+        if (!selected || selected.dead) return;
+        world.contacts.disturb(selected, 0.39);
+        world.ripple(selected.x, selected.y, "#ade8ff", 76);
+        dirty = true;
+      };
+      $("pairView").onclick = () => {
+        const other = Encounters.focus(selected);
+        if (other) watch([selected, other]);
+        else toast("That encounter has ended.");
+      };
+      if ($("offer")) $("offer").onclick = () => {
+        const name = world.offer(selected);
+        toast(name ? `${name} added nearby${paused ? " - Resume to watch" : ""}` : "No room to add prey right now.");
+        dirty = true;
+      };
+    } else portrait($("portrait"), s, 226, 127);
+    $("track").onclick = () => {
+      if (!selected || selected.dead) selected = find(s);
+      if (!selected) { toast("No living example. Use Add life."); return; }
+      following = !following;
+      if (following) {
+        if (panel.classList.contains("microscope")) $("lensButton").click();
+        view.mag = s.animal ? 1.1 : s.bacterium ? 5.5 : Math.max(view.mag, 1.43); view.constrain();
+        centerOn(selected);
+      }
+      updateDetail();
+    };
+    updateDetail();
+    if (c && (locate || mobile() || view.screen(c.x, c.y).x > view.width - 406)) {
+      if (locate) view.mag = s.animal ? 1.1 : s.bacterium ? 5.5 : Math.max(1.25, view.mag);
+      view.constrain();
+      centerOn(c);
+    }
+  }
+
+  function row(title, value) {
+    return `<div class="row"><span>${title}</span><b>${value}</b></div>`;
+  }
+
+  function meter(name, fraction, color) {
+    const value = pct(clamp(fraction, 0, 1));
+    return row(name, value) + `<div class="barValue"><span style="width:${value};background:${color}"></span></div>`;
+  }
+
+  function lifeReadings(c, group = false) {
+    const tag = group ? ` #${c.id}` : "";
+    let html = "";
+    if (c.plastic) {
+      html += row("Plastic inside" + tag, `${c.plastic} pieces`);
+      if (!group) {
+        const pieces = world.pollution.particles.filter(p => p.host === c);
+        html += `<small class="polymer">${pieces.map(p => `${p.shape} ${p.id}${p.transfers ? " via prey" : ""}`).join(", ")}</small>` +
+          row("Pollutant on plastic", pieces.reduce((v, p) => v + p.bound, 0).toFixed(4));
+      }
+    }
+    if (c.s.rotifer) {
+      html += meter("Crown extension" + tag, c.crown, c.s.color);
+      if (c.s.paddles) html += row("Paddles", c.startle > 0 ? `${c.startle.toFixed(1)} s recovery` : "Ready");
+      if (c.s.spiny) html += row("Hunter exposure" + tag, pct(c.exposure)) + row("Spines at birth", pct(c.spines));
+      if (c.broodC) {
+        html += meter(c.s.jaws ? "Internal brood" : "Egg development", c.eggAge, "#ffcd91");
+        if (c.s.spiny) html += row("Daughter spines", pct(c.eggSpines));
+      }
+    }
+    if (c.matingType) {
+      html += row("Mating type" + tag, `${c.matingType} / ${c.s.matingTypes}`);
+      if (c.mate && (!group || c.id < c.mate.id)) html += meter("Conjugation", c.exchange, "#96ffe4");
+      if (c.exchanges) html += row("Exchanges" + tag, `${c.exchanges} &middot; last #${c.lastMate}`);
+    }
+    if (c.s.speed && (!group || c.matingType)) {
+      html += row("Pace / vigilance" + tag, `${pct(c.pace)} / ${pct(c.vigilance)}`);
+      if (!group) html += row("Founder", "#" + c.lineage);
+    }
+    if (c.s.brooding && c.division) {
+      html += meter(LifeCycles.stage(c) + tag, c.division, "#cafa82");
+      html += row("Brood investment", `${c.broodC.toFixed(3)} C`);
+    }
+    if (c.carrier || (!group && c.infection)) {
+      const parasite = c.infection || c;
+      html += meter("Sporangium", parasite.load, "#ffa88d") +
+        row("Host reserves", `${parasite.carrier.energy.toFixed(3)} C`);
+    }
+    return html;
+  }
+
+  function cellReadings(c) {
+    if (c.s === bear) return lifeReadings(c) + meter("Energy reserves", c.energy, "#efcf94") +
+      row("Water bears in pond", "1") + row("Meals", c.meals) + row("Walking speed", `${c.swim.toFixed(1)} &micro;m/s`);
+    if (c.s.bacterium) return meter("Metabolic activity", c.rate, c.s.color) +
+      row("Cells represented", c.cells.toLocaleString()) +
+      row("Habitat", c.attached ? "Biofilm" : c.substrate && !c.substrate.dead ? "Organic particle" : "Suspended") +
+      row("Patches in pond", world.food.filter(p => p.s === c.s).length);
+    let html = meter("Energy reserves", c.energy / 1.24, "#bdf492") + meter("ATP availability", c.atp, "#85dedc");
+    html += lifeReadings(c);
+    if (c.division && !c.s.brooding) html += meter("Division", c.division, "#e3baff");
+    if (c.dispersal) html += row("Life stage", "Telotroch");
+    else if ((c.s.anchor && !c.s.rigid) || c.s.contractile) html += row("Extension", pct(c.ext));
+    if (c.held) html += meter(`Feeding on ${c.held.s.name}`, c.drain, c.s.color);
+    if (c.s.trichocysts) html += meter("Trichocysts ready", c.defense, "#a8eaff");
+    if (c.s.inducible) html += meter("Raft defense", c.armor, "#d2f58a");
+    if (c.s.habituates) html += meter("Habituation", c.habituation, "#9fdfff");
+    if (c.s.filmGrazer) html += row("EPS scraped", `${(c.scraped || 0).toFixed(3)} C`);
+    if (c.s.host) html += row("Partner biomass", `${c.partnerC.toFixed(3)} C`) +
+      row("Partner sugar", `${c.partnerSugar.toFixed(4)} C/s`);
+    else if (c.s.photo) html += row("Organics released", `${c.exudate.toFixed(4)} C/s`);
+    if (c.wrap > 0) html += row("Engulfment", pct(c.wrap));
+    html += row("Meals / Generation", `${c.meals} / ${c.gen}`);
+    if (c.mealBags.length) {
+      html += `<div class="digestion">${c.mealBags.map(b =>
+        `<span style="--progress:${pct(b.progress)}" title="${b.name}: ${pct(b.progress)}">${b.name} ${pct(b.progress)}</span>`).join("")}</div>`;
+    }
+    return html;
+  }
+
+  function drawLens() {
+    if (page === "watch") { Optics.encounter($("lens"), world, watched); return; }
+    if (page !== "detail" || !selected || selected.plant || selected.dead) return;
+    Optics.lens($("lens"), world, selected, panel.classList.contains("microscope"), $("vectors").getAttribute("aria-pressed") === "true");
+  }
+
+  function updateDetail() {
+    const c = selected;
+    const inactive = !c || c.dead;
+    $("pairView").hidden = inactive || !Encounters.focus(c);
+    if ($("expose")) $("expose").disabled = inactive;
+    $("lastContact").hidden = !c?.encounter;
+    if (c?.encounter) $("lastContact").innerHTML = eventText(c.encounter);
+    if ($("lensButton")) {
+      $("lensButton").disabled = inactive && !panel.classList.contains("microscope");
+      $("pulse").disabled = inactive;
+      if ($("tap")) $("tap").disabled = inactive || c.age < c.nextStimulus;
+      if ($("offer")) $("offer").disabled = inactive || !!c.dispersal || !!c.carrier || !!c.mate;
+      $("freeze").textContent = paused ? "Resume" : "Pause";
+    }
+    if (inactive) {
+      following = false;
+      $("individual").innerHTML = `<p>${c ? c.fate : "Not currently in the pond."}</p>`;
+      $("track").textContent = "Find another";
+      $("local").replaceChildren();
+      return;
+    }
+    const status = c.plant ? (c.rate > 0.116 ? "Growing" : "Using reserves") : c.activity;
+    $("individual").innerHTML = row("Activity", status) + (c.plant ?
+      meter("Vitality", c.vitality, "#bdf492") + row("Segments / Shed", `${c.points.length} / ${c.shed}`) +
+      row("Photosynthesis index", pct(c.rate)) : cellReadings(c));
+    $("track").innerHTML = `${icon("home")}${following ? "Unfollow" : "Follow"}`;
+    const w = world.water;
+    const i = c.plant ? c.points[Math.floor(c.points.length / 2)].i : w.cell(c.x, c.y);
+    const flow = Math.hypot(w.u[i], w.v[i]);
+    const re = (Math.abs(c.swim) || flow) * (2 * c.r) * 1e-6 / 1.024 ** (21 - world.waterTemperature);
+    const physiology = c.plant || c.s.animal || c.s.bacterium ? "" : `<h3>Cell physiology</h3>` +
+      row("Age", Math.floor(c.age) + " s") + row("Respiration", `${(100 * c.respiration).toFixed(2)} units/s`) +
+      row("Food absorbed", `${(100 * c.assimilation).toFixed(2)} units/s`) +
+      (c.s.photo ? row("Photosynthesis index", pct(c.production)) : "") +
+      (c.symbionts ? row("Algal partners", pct(c.symbionts)) : "") +
+      (c.vacuoles ? row("Vacuole pulses", c.pulses) : "") +
+      (c.parent ? row("Parent cell", "#" + c.parent) : "") +
+      '<p class="muted">Relative rates and stores, not laboratory measurements.</p>';
+    $("local").innerHTML = physiology + `<h3>Local water</h3>` + row("Habitat", Watershed.reaches[Watershed.zone(c.x)].name) +
+      (c.crossings ? row("Boundary crossings", c.crossings) : "") +
+      row("pH / Light", `${w.ph[i].toFixed(2)} / ${pct(w.light[i])}`) +
+      row("Oxygen index", pct(w.o[i])) + row("DIC / Free CO2", `${w.dic[i].toFixed(3)} / ${w.co2[i].toFixed(3)}`) +
+      row("Nitrate / Phosphate", `${w.n[i].toFixed(3)} / ${w.phosphate[i].toFixed(3)}`) +
+      row("Ammonium / Nitrite", `${w.ammonium[i].toFixed(3)} / ${w.nitrite[i].toFixed(3)}`) +
+      row("Free NH3 / Sulfide", `${w.nh3[i].toFixed(4)} / ${w.sulfide[i].toFixed(4)}`) +
+      row("DOM / POM", `${w.carbon[i].toFixed(3)} / ${w.pom[i].toFixed(3)}`) +
+      row("Grazer cue index", w.cue[i].toFixed(4)) +
+      row("Turbidity / pollutant", `${w.turbidity[i].toFixed(3)} / ${w.pollutant[i].toFixed(3)}`) +
+      row("Flow", `${flow.toFixed(1)} &micro;m/s`) + (c.plant ? "" : row("Estimated Re", re.toExponential(1)));
+  }
+
+  function eventText(e) {
+    return `<div class="contactNote"><time>${clock(e.time)}</time><strong>${e.text}</strong><small>${e.detail}</small></div>`;
+  }
+
+  function encounters(preset) {
+    if (preset?.plasticTrial) sampleIndex = Encounters.samples.indexOf(preset);
+    open("Encounters", "encounters", `
+      <h3>Introduce a group</h3>
+      <div class="trial">
+        <select id="scenario" aria-label="Encounter to introduce">${Encounters.samples.map((s, i) =>
+          `<option value="${i}">${s.title}</option>`).join("")}</select>
+        <div id="pairPreview"></div><small id="trialNote"></small>
+        <button id="startTrial" class="primary wide">${icon("plus")}Introduce &amp; watch</button>
+      </div>
+      <small>Adds real organisms to this pond. Outcomes depend on nearby life and conditions.</small>
+      <h3>Watch in the pond &middot; <span id="activeCount"></span></h3>
+      <div id="activePairs"></div>
+      <h3>Since startup</h3><div id="outcomes"></div>
+      <div class="split"><h3>Latest encounters</h3>
+        <select id="eventFilter" aria-label="Filter encounters">
+          <option value="">All events</option><option value="captures">Captures</option>
+          <option value="escapes">Escapes</option><option value="contests">Contests</option>
+          <option value="refuges">Shelter</option><option value="defenses">Defenses</option>
+          <option value="partners">Partners</option><option value="exchanges">Conjugation</option>
+          <option value="infections">Parasitism</option><option value="broods">Daughters</option>
+          <option value="dispersal">Dispersal</option><option value="hatches">Rotifer births</option>
+        </select>
+      </div><div id="contacts"></div>`);
+    $("scenario").value = String(sampleIndex);
+    $("scenario").onchange = () => {
+      sampleIndex = Number($("scenario").value);
+      const s = Encounters.samples[sampleIndex];
+      $("trialNote").textContent = (s.predator ? `Also introduces ${s.predator}. ` : "") + s.note;
+      $("pairPreview").innerHTML = `<div><span></span>${s.rival ? "2 " : ""}${s.actor}</div>${icon("pair")}
+        <div><span></span>${s.neighbor ? "2 " : ""}${s.target}</div>`;
+      for (const [i, slot] of [...$("pairPreview").querySelectorAll("span")].entries()) {
+        portrait(slot, Pond.types[i ? s.target : s.actor], 86, 66);
+      }
+    };
+    $("scenario").onchange();
+    $("startTrial").onclick = () => {
+      const sample = Encounters.samples[sampleIndex];
+      const {x, y} = Encounters.site(world, sample, view.cx, view.cy);
+      const group = world.contacts.introduce(sample, x, y);
+      if (!group) { toast(`Not enough room. Limits: ${world.limits.cells} protists, ${rotifers.limit} rotifers, ${Pollution.limit} plastic pieces.`); return; }
+      watch(group, sample);
+    };
+    $("eventFilter").onchange = refreshEncounters;
+    refreshEncounters();
+  }
+
+  function refreshEncounters() {
+    const {history, totals} = world.contacts;
+    const list = $("activePairs");
+    const rank = c => c.mate || c.carrier ? 2 : c.held ? 1 : 0;
+    const pairs = world.individuals().filter(c => c.carrier || (c.mate && c.id < c.mate.id) || c.held || c.pursuit || c.caught || (c.wrap > 0 && c.chase?.id))
+      .filter(c => Encounters.focus(c)).sort((a, b) => rank(b) - rank(a));
+    $("activeCount").textContent = pairs.length;
+    // Keep buttons stable while the user is pointing at a moving target.
+    if (!list.matches(":hover, :focus-within") || !list.children.length) {
+      const signature = pairs.slice(0, 5).map(c => `${c.id}:${Encounters.focus(c).id}:${!!c.held}`).join(",");
+      if (list.dataset.pairs !== signature) {
+        list.dataset.pairs = signature;
+        list.replaceChildren();
+        if (!pairs.length) list.innerHTML = "<small>No active pairs right now. Resume the pond or introduce a group.</small>";
+        for (const a of pairs.slice(0, 5)) {
+          const b = Encounters.focus(a);
+          const btn = document.createElement("button");
+          btn.className = "pairLink";
+          btn.innerHTML = `<span><strong>${a.s.name} &middot; ${b.s.name}</strong>
+            <small>${a.mate ? "Conjugation" : a.carrier ? "Parasitism" : a.held ? "In contact" : a.caught || a.wrap > 0 ? "Capturing" : "In pursuit"} &nbsp; #${a.id} / #${b.id}</small></span>${icon("chev")}`;
+          btn.onclick = () => {
+            if (a.dead || b.dead || Encounters.focus(a) !== b) {
+              toast("That encounter has ended.");
+              btn.remove(); list.removeAttribute("data-pairs");
+              return;
+            }
+            watch([a, b]);
+          };
+          list.append(btn);
+        }
+      }
+    }
+    $("outcomes").innerHTML = [["captures", "Captures"], ["escapes", "Escapes"], ["contests", "Contests"],
+      ["defenses", "Defenses"], ["refuges", "Shelter"], ["partners", "Partners"],
+      ["infections", "Infections"], ["exchanges", "Exchanges"], ["broods", "Daughters"]].map(([k, title]) =>
+      `<div><b>${totals[k]}</b><small>${title}</small></div>`).join("");
+    const kind = $("eventFilter").value;
+    $("contacts").innerHTML = history.filter(e => !kind || e.kind === kind).slice(0, 10).map(eventText).join("") ||
+      "<small>No matching observations in the last 80 events.</small>";
+  }
+
+  function watch(group, sample) {
+    watched = group;
+    open(sample?.title || "Live encounter", "watch", `
+      <div id="stage">
+        <canvas id="lens" width="990" height="696" aria-label="Shared microscope for this group"></canvas>
+        <div class="split labButtons">
+          <button id="freeze"></button>
+          <button id="nextTick" title="Pause and advance 0.1 simulation seconds">+0.1 s</button>
+          <button id="pulse">${icon("stir")}Stir</button>
+        </div>
+        <small>${sample?.note || "Numbered rings follow these individuals. A dashed line shows a target; a solid line shows a grip."}
+          ${group.some(c => c.s.inducible) ? "Amber shading shows local grazing cues." : ""}</small>
+      </div>
+      <div id="readings">
+        <h3>Under the lens</h3>
+        <div id="members">${group.map((c, j) => `<button class="pairLink">
+          <b style="background:${Optics.marks[j]}">${j + 1}</b>
+          <span><strong>${c.s.name} #${c.id}</strong><small></small></span>${icon("chev")}</button>`).join("")}</div>
+        <div id="contactState"></div>
+        <button class="wide" id="trialPlastic">${icon("drop")}Release plastic nearby</button>
+        <button class="wide" id="watchWeb">${icon("net")}See feeding map</button>
+        <button id="offspring" class="wide" hidden>Watch offspring</button>
+        <h3>Group observations</h3><div id="groupHistory"></div>
+      </div>`, encounters);
+    panel.classList.add("microscope");
+    $("watchWeb").onclick = () => lab.web(group[0].s.name);
+    $("trialPlastic").onclick = () => lab.expose(group.find(c => !c.dead && (c.s.corona || c.s.diet.includes("Bacteria"))) || group.find(c => !c.dead));
+    for (const [j, btn] of [...$("members").children].entries()) {
+      btn.onclick = () => detail(group[j], group[j].s, true, () => watch(group, sample));
+    }
+    $("freeze").onclick = pause;
+    $("offspring").onclick = () => {
+      const children = world.individuals().filter(c => watched.some(p => p.id === c.parent));
+      if (!children.length) return;
+      if (children.length === 1) detail(children[0], children[0].s, true, () => watch(group, sample));
+      else watch(children.slice(0, 3));
+    };
+    $("nextTick").onclick = () => {
+      if (!paused) pause();
+      debt = 0;
+      for (let i = 0; i < 3; i++) world.step();
+      dirty = true;
+      refreshWatch();
+    };
+    $("pulse").onclick = () => {
+      const target = group.find(c => c.held) || group.find(c => !c.dead);
+      if (!target) return;
+      world.stir(target.x, target.y, 19, -9, true);
+      dirty = true;
+      refreshWatch();
+    };
+    refreshWatch();
+  }
+
+  function refreshWatch() {
+    $("freeze").textContent = paused ? "Resume" : "Pause";
+    $("pulse").disabled = watched.every(c => c.dead);
+    $("trialPlastic").disabled = $("pulse").disabled;
+    $("offspring").hidden = !world.individuals().some(c => c.parent && watched.some(p => p.id === c.parent));
+    let readings = "";
+    for (const [j, c] of watched.entries()) {
+      const button = $("members").children[j];
+      button.disabled = !!c.dead;
+      button.querySelector("small").textContent = c.dead ? c.fate : c.activity;
+      if (c.dead) continue;
+      readings += lifeReadings(c, true);
+      if (c.held) readings += meter("Capture", c.drain, "#ffcd82");
+      if (c.wrap > 0) readings += meter("Engulfment", c.wrap, "#ffcd82");
+      if (c.s.trichocysts) readings += meter("Trichocysts ready", c.defense, "#a8eaff");
+      if (c.s.inducible) readings += meter(`Raft defense #${c.id}`, c.armor, "#d2f58a");
+      if (c.s.host) readings += row("Partner biomass", `${c.partnerC.toFixed(3)} C`) +
+        row("Partner sugar", `${c.partnerSugar.toFixed(4)} C/s`);
+    }
+    $("contactState").innerHTML = readings;
+    const relevant = world.contacts.history.filter(e => watched.some(c => e.a === c.id || e.b === c.id));
+    $("groupHistory").innerHTML = relevant.slice(0, 5).map(eventText).join("") || "<small>No recent observations for this group.</small>";
+  }
+
+  function budgetReadout() {
+    const {current, net, peak} = world.budget;
+    const fmt = n => n.toLocaleString("en", {maximumFractionDigits: 2, minimumFractionDigits: 2});
+    $("massRows").innerHTML = ["C", "N", "P"].map(key =>
+      `<tr><th>${key}</th><td>${fmt(current[key])}</td><td>${net[key] > 0 ? "+" : ""}${fmt(net[key])}</td></tr>`).join("");
+    $("residual").textContent = peak.toExponential(1);
+    $("gasN").textContent = fmt(world.water.n2Gas);
+    $("dayPhase").textContent = `${world.cycle ? (world.sun > 0 ? "Day" : "Night") : world.climate.season} / ${pct(world.sun)}`;
+    $("cycleLength").textContent = world.seasonal ? `${world.yearSeconds / 8} s` : "3 min";
+    $("seasonStatus").textContent = `${world.climate.season} / ${world.waterTemperature.toFixed(1)} \u00b0C`;
+  }
+
+  function changeLayer(name) {
+    if (!name) return view.layer;
+    view.layer = name;
+    $("layerKey").hidden = name === "Natural";
+    const scale = Habitat.fields[name];
+    if (scale) {
+      const [, low, high, from, to] = scale;
+      $("layerKey").innerHTML = `${name} &nbsp; ${low}<i style="background:linear-gradient(90deg,${from},${to})"></i>${high}`;
+    } else {
+      $("layerKey").textContent = name === "Food web" ? "Gold: grip / Mint: mates / Peach: host" :
+        "Flow  /  Longer arrows = faster water";
+    }
+    dirty = true;
+  }
+
+  function settings() {
+    const controls = [
+      ["current", "Background current", 0, 2.5, 0.05],
+      ["aeration", "Surface gas exchange", 0, 2, 0.05],
+      ["light", "Sunlight", 0, 1.25, 0.05],
+      ["photoperiod", "Daylight per cycle", 0, 24, 1],
+      ["richness", "Nutrient supply", 0, 1.6, 0.05],
+      ["temperature", "Temperature", 8, 31, 1],
+      ["q10", "Metabolic Q10", 1, 3, 0.1]
+    ];
+    open("Environment", "settings", `
+      <div class="ends"><h3>Pond map &middot; ${Pond.W / 1000} mm</h3><button id="atlasLink">Explore habitats ${icon("chev")}</button></div>
+      <canvas id="map" width="600" height="216" aria-label="Pond map. Click to move the viewing area, or use arrow keys to pan."></canvas>
+      <small>Select a spot to move there.</small>
+      <button class="wide" id="seasons">${icon("leaf")}Seasons &amp; pond states ${icon("chev")}</button>
+      <div id="seasonStatus"></div>
+      <button class="wide" id="qualityLink">${icon("drop")}Pollution lab ${icon("chev")}</button>
+      <h3>View layer</h3>
+      <div class="layers">${["Natural", "Flow", "Food web", ...Object.keys(Habitat.fields)].map(name =>
+        `<button aria-pressed="${view.layer === name}">${name}</button>`).join("")}</div>
+      <h3>Feed tool</h3>
+      <div class="split" id="foodType">
+        <button data-food="mixed">Bacteria + debris</button><button data-food="flake">Food flake</button>
+      </div>
+      <small>Choose a food, then tap the water to add it.</small>
+      <details class="accounting"><summary>Element balance</summary>
+        <table><thead><tr><th>Pool</th><th>Inventory</th><th>Net input</th></tr></thead><tbody id="massRows"></tbody></table>
+        <div class="row">Nitrogen in N2<b id="gasN"></b></div>
+        <div class="row">Peak relative error<b id="residual"></b></div>
+        <small>Model units at the last tick. Includes dissolved, particulate, living and sediment pools. Net input counts gas exchange, arrivals and feeding.</small>
+      </details>
+      <h3>Water conditions</h3>
+      <div class="row">Surface light<b id="dayPhase"></b></div>
+      <label class="row"><span>Day / night cycle &middot; <span id="cycleLength"></span></span><input type="checkbox" id="cycle"></label>
+      <label class="row">Close automatic exchanges<input type="checkbox" id="closed"></label>
+      ${controls.map(([id, label, min, max, step]) =>
+        `<label class="row" for="${id}">${label}<output id="${id}Out"></output></label>
+         <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${world[id]}">`).join("")}
+      <label class="row">Upstream immigration<input type="checkbox" id="immigration"></label>
+      <p class="muted">Closing exchanges stops gas transfer, spring oxygen, leaf fall, nutrient inputs, upstream bacteria and immigration. You can still add food and organisms manually. Q10 is the metabolic multiplier for a 10-degree rise.</p>
+      <button id="surface" class="wide">${icon("leaf")}Visit duckweed at the surface</button>
+      <button id="restore" class="wide">Restore water settings</button>`);
+    view.overview($("map"), world);
+    $("atlasLink").onclick = () => atlas.show();
+    $("seasons").onclick = almanac;
+    $("qualityLink").onclick = lab.quality;
+    budgetReadout();
+    for (const b of $("foodType").children) {
+      b.setAttribute("aria-pressed", String(b.dataset.food === foodType));
+      b.onclick = () => {
+        foodType = b.dataset.food;
+        close(); setMode("feed");
+      };
+    }
+    $("map").onclick = e => {
+      const b = e.currentTarget.getBoundingClientRect();
+      view.cx = Pond.W * (e.clientX - b.left) / b.width;
+      view.cy = Pond.H * (e.clientY - b.top) / b.height;
+      view.constrain();
+      close();
+    };
+    for (const b of content.querySelectorAll(".layers button")) {
+      b.onclick = () => {
+        changeLayer(b.textContent);
+        for (const option of b.parentElement.children) option.setAttribute("aria-pressed", String(b === option));
+      };
+    }
+    for (const [id] of controls) {
+      const el = $(id);
+      el.oninput = () => {
+        world[id] = Number(el.value);
+        world.climate.force(world, 0);
+        $(id + "Out").textContent = id === "temperature" ? el.value + " \u00b0C" :
+          id === "photoperiod" ? `${el.value} h` : id === "q10" ? `${world[id].toFixed(1)}x` : pct(world[id]);
+        dirty = true;
+      };
+      el.oninput();
+    }
+    function sync() {
+      for (const id of ["immigration", "aeration", "richness"]) $(id).disabled = world.closed;
+      $("photoperiod").disabled = !world.cycle && !world.seasonal;
+    }
+    for (const id of ["cycle", "immigration", "closed"]) {
+      $(id).checked = world[id];
+      $(id).onchange = () => { world[id] = $(id).checked; world.climate.force(world, 0); sync(); dirty = true; };
+    }
+    sync();
+    $("surface").onclick = () => {
+      close(); view.cy = 0; view.mag = 1; view.constrain(); dirty = true;
+    };
+    $("restore").onclick = () => {
+      Object.assign(world.basin, {drift: 0.52, rain: true});
+      Object.assign(world, {current: 1, aeration: 1, light: 1, richness: 1, temperature: 21, q10: 2,
+        photoperiod: 14, closed: false, cycle: false, seasonal: false, yearSeconds: 240, immigration: true});
+      world.climate.force(world, 0);
+      settings();
+    };
+  }
+
+  function almanac() {
+    open("Seasons & pond states", "seasons", `
+      <div id="calendar">
+        <label class="row">Seasonal cycle<input id="seasonal" type="checkbox"></label>
+        <div id="months">${Succession.seasons.map(s => `<button>${s}</button>`).join("")}</div>
+        <div id="yearTrack"><i></i></div>
+        <div id="weather"></div>
+        <label class="row">Year length<select id="yearSeconds">${[120, 240, 480, 720].map(n =>
+          `<option value="${n}">${n / 60} min</option>`).join("")}</select></label>
+        <small>Choose a season to jump to its midpoint. Temperature and daylight vary around the water settings. With day/night on, each year spans eight light cycles.</small>
+      </div>
+      <h3>Algae &middot; live pond</h3>
+      <div id="algaeLegend" class="plotKey"></div>
+      <canvas id="succession" width="620" height="220" aria-label="Recent diatom and green algae carbon"></canvas>
+      <small id="spanLabel"></small>
+      <h3>Light and the bed</h3>
+      <div id="bedStats"></div>
+      <div class="split labButtons"><button id="suspend">Suspend fines</button><button id="settle">Settle fines</button></div>
+      <small>These pulses move mineral particles in the live pond. Cloudy water shades plants. A less stable bed releases more fines into the current.</small>
+      <h3>Same conditions, two starts</h3>
+      <p>Compare a settled bed with a disturbed one. Both use the same light, mixing and plant support, held fixed for two minutes.</p>
+      <button id="compare" class="wide">${icon("pair")}Compare starting states</button>
+      <div id="comparison" hidden>
+        <div class="plotKey"><span>Settled start</span><span>Disturbed start</span></div>
+        <canvas id="branches" width="620" height="220" aria-label="Suspended fraction over 120 seconds for both starting states"></canvas>
+        <div id="endpoints"></div>
+        <small id="fixedInputs"></small>
+      </div>
+      <small>This comparison uses only the bed feedback model. It does not change the pond or predict which organisms will survive.</small>`, settings);
+    const climate = world.climate;
+    const set = () => { climate.force(world, 0); refreshAlmanac(); dirty = true; };
+    $("seasonal").checked = world.seasonal;
+    $("seasonal").onchange = () => { world.seasonal = $("seasonal").checked; set(); };
+    $("yearSeconds").value = String(world.yearSeconds);
+    $("yearSeconds").onchange = () => { world.yearSeconds = Number($("yearSeconds").value); set(); };
+    for (const [j, b] of [...$("months").children].entries()) b.onclick = () => {
+      world.seasonal = $("seasonal").checked = true;
+      climate.year = Math.floor(climate.year) + (j + 0.5) / 4;
+      set();
+    };
+    for (const id of ["suspend", "settle"]) $(id).onclick = () => {
+      climate.pulse(id === "suspend");
+      world.water.equilibrate(world);
+      set();
+    };
+    $("compare").onclick = () => {
+      const series = climate.compare(world), end = series.at(-1);
+      const [light, mixing, support] = climate.forcing(world);
+      $("comparison").hidden = false;
+      Optics.traces($("branches"), series, ["clear", "cloudy"], 1, true);
+      $("endpoints").innerHTML = row("Suspended at 120 s", `${pct(end.clear)} / ${pct(end.cloudy)}`);
+      $("fixedInputs").textContent = `At ${clock(world.time)}: light ${pct(light)}, mixing ${pct(mixing)}, plant support ${pct(support)}.`;
+    };
+    refreshAlmanac();
+  }
+
+  function refreshAlmanac() {
+    const climate = world.climate, chart = $("succession");
+    for (const b of $("months").children) b.setAttribute("aria-pressed", String(b.textContent === climate.season));
+    $("yearTrack").hidden = !world.seasonal;
+    $("yearTrack").firstElementChild.style.left = `${100 * (climate.year % 1)}%`;
+    $("weather").innerHTML = row("Water temperature", `${world.waterTemperature.toFixed(1)} &deg;C`) +
+      row("Daylight / mixing", `${climate.dayLength.toFixed(1)} h / ${pct(climate.mix * world.current)}`);
+    $("bedStats").innerHTML = meter("Suspended fines", climate.silt, "#f0b36e") +
+      meter("Bed stabilization", climate.cover, "#a6edb8");
+    const last = climate.history.at(-1);
+    if (chart.dataset.sample === String(last.time)) return;
+    chart.dataset.sample = String(last.time);
+    const series = climate.history.slice(-world.yearSeconds - 1);
+    const max = Math.ceil(Math.max(...series.map(p => Math.max(p.diatoms, p.greens)), 1) / 10) * 10;
+    Optics.traces(chart, series, ["greens", "diatoms"], max);
+    $("algaeLegend").innerHTML = `<span>Greens ${last.greens.toFixed(1)}</span><span>Diatoms ${last.diatoms.toFixed(1)}</span>`;
+    $("spanLabel").textContent = `Body, brood and reserves in model C units. Last ${last.time - series[0].time} s.`;
+  }
+
+  function log() {
+    open("Activity log", "events", `<h3>Population history</h3>
+      <canvas id="plot" width="600" height="240" aria-label="Population counts over the last three minutes"></canvas>
+      <div id="guilds"></div><div id="rates"></div>
+      <h3>Recent events</h3>
+      <p>Select a living participant to locate it.</p><div id="logRows"></div>`);
+    lastEvent = undefined;
+    refreshLog();
+  }
+
+  function refreshLog() {
+    const el = $("logRows");
+    const latest = world.history.at(-1), start = world.history.at(-61) || world.history[0];
+    if ($("plot").dataset.sample !== String(latest.time)) {
+      Optics.plot($("plot"), world.history);
+      $("plot").dataset.sample = String(latest.time);
+      $("guilds").innerHTML = Optics.guilds.map(([key, label, color]) =>
+        `<span style="color:${color}">${label} <b>${latest[key]}</b></span>`).join("");
+      $("rates").innerHTML = `<h3>Last ${latest.time - start.time} seconds</h3>` +
+        row("Protist births / other deaths", `${latest.born - start.born} / ${latest.lost - start.lost}`) +
+        row("Protists eaten", latest.hunted - start.hunted) + row("Patches eaten", latest.filtered - start.filtered) +
+        row("Debris scavenged", latest.scavenged - start.scavenged) +
+        row("Rotifers eaten", latest.rotifersEaten - start.rotifersEaten) +
+        `<h3>Living rotifers</h3>` + rotifers.kinds.map(s => row(s.name, world.abundance(s))).join("") +
+        row("Mean oxygen / Organics", `${pct(latest.oxygen)} / ${pct(latest.carbon)}`) +
+        `<h3>Bacterial patches</h3>` + microbes.map(s => row(s.name, latest.patches[s.name])).join("");
+    }
+    if (!world.events.length) { el.textContent = "Watching for activity..."; return; }
+    if (world.events[0] === lastEvent) return;
+    lastEvent = world.events[0];
+    el.replaceChildren();
+    for (const e of world.events) {
+      const btn = document.createElement("button");
+      btn.className = "event";
+      btn.innerHTML = `<time>${clock(e.time)}</time><span>${e.text}</span>`;
+      btn.disabled = e.c.dead;
+      btn.onclick = () => detail(e.c, e.c.s, true);
+      el.append(btn);
+    }
+  }
+
+  function help() {
+    open("How to explore", "help", `
+      <h3>Under the lens</h3>
+      <p>Press P to add a local runoff plume or microplastics. Try releasing plastic beside a Brachionus in the microscope. Press W to see actual meals, including plastic carried from prey to predators.</p>
+      <p>Try Ciliate conjugation, Diatom parasite or Colony nursery in Encounters. Environment &gt; Seasons &amp; pond states shows changing algal biomass and lets you compare two sediment histories.</p>
+      <p>Open Encounters (I) to watch a hunt or introduce a group. Stir can interrupt a grip. Pause and use +0.1 s to follow a strike. Use Environment &gt; Grazer cues to see the signal left by algal grazing.</p>
+      <p>Drag in Inspect mode to pan. Scroll or pinch to zoom in on a cell. Select a cell or plant to see its biology. Use Follow to move with a swimmer.</p>
+      <p>Stir beside a Vorticella to make its stalk coil. Switch to the Flow layer in Environment and drop food above its mouth. Watch the bacteria move in the feeding current.</p>
+      <p>Choose Microscope on a cell to see its own organelles and food vacuoles. Offer food adds real prey that can escape. Use the activity log to watch the populations change over time.</p>
+      <h3>The model</h3>
+      <p>This ${Pond.W / 1000} mm wide freshwater cross-section uses approximate sizes, enlarged cell details and accelerated life cycles. The units and Reynolds numbers illustrate scale, not measurements of particular species.</p>
+      <p>The low-Reynolds-number water model balances forcing against viscous drag and pressure. Swimming, ciliary pumping, terrain and vegetation alter the flow. There is no inertial coasting.</p>
+      <p>Digestion and photosynthesis refill reserves. Cells consume reserves and oxygen to maintain an ATP pool that powers movement and water pumping. Detritus releases organic carbon; its breakdown uses oxygen and returns nutrients.</p>
+      <p>Choose Food flake in Environment and follow sinking particles with POM. Hydrolysis transfers particulate organic matter (POM) to dissolved organics (DOM). In oxygen-poor sediment, nitrate can be reduced to nitrogen gas. Stir near the bed to lift sediment solutes.</p>
+      <p>Photosynthesis removes dissolved inorganic carbon (DIC), raising pH at fixed alkalinity. Respiration returns carbon. EPS is the organic matrix around microbial films. Colors show relative model units; pH is a carbonate-only estimate.</p>
+      <p>Population limits, a background bacterial supply and optional immigration keep this an open habitat. Cell chemistry, membrane mechanics and groups of beating cilia are simplified, not molecular simulations.</p>
+      <h3>Shortcuts</h3>${row("Pause / resume", "Space")}${row("Pan", "Arrow keys")}
+      ${row("Zoom / return", "+ &minus; / Home")}${row("Tools", "1 2 3 4")}
+      ${row("Habitats / pollution / feeding map", "M P W")}
+      ${row("Guide / environment / labels", "G E L")}${row("Exit a tool", "Esc")}`);
+  }
+
+  function pick(pt) {
+    const q = view.world(pt.x, pt.y);
+    let best = Infinity, choice;
+    for (const c of [world.tardigrade, ...world.individuals()]) {
+      const dx = q.x - c.x, dy = q.y - c.y;
+      const distance = Math.hypot(dx, dy);
+      const radius = Math.max(c.r * (c.s.rays ? 1.5 : 1), 13 / view.z);
+      if (distance <= radius && distance / radius < best) {
+        best = distance / radius;
+        choice = c;
+      }
+    }
+    if (choice) return choice;
+    if (view.z > 1.55) {
+      for (const p of world.food) {
+        if (p.s.bacterium && Math.hypot(p.x - q.x, p.y - q.y) < Math.max(9 / view.z, p.r * 1.4)) return p;
+      }
+    }
+    for (const p of world.plants) {
+      if (Math.abs(p.x - q.x) > 264) continue;
+      if (p.s === flora.Duckweed && Math.abs(p.x - q.x) < 180 && q.y < 48) return p;
+      for (const point of p.points) {
+        const d = Math.hypot(point.x - q.x, point.y - q.y);
+        if (d < Math.max(14 / view.z, p.s === flora.Hornwort ? 42 : 14) && d < best) {
+          best = d; choice = p;
+        }
+      }
+    }
+    return choice;
+  }
+
+  function zoom(mag, x = view.width / 2, y = view.height / 2) {
+    const before = view.world(x, y);
+    view.mag = mag; view.constrain();
+    const after = view.world(x, y);
+    view.cx += before.x - after.x; view.cy += before.y - after.y;
+    view.constrain(); dirty = true;
+  }
+
+  function home() {
+    close(); setMode("inspect");
+    view.home();
+    view.constrain();
+  }
+
+  function pause() {
+    paused = !paused;
+    $("playback").innerHTML = icon(paused ? "play" : "pause");
+    $("playback").title = (paused ? "Resume" : "Pause") + " (Space)";
+    $("playback").setAttribute("aria-label", paused ? "Resume" : "Pause");
+    $("live").innerHTML = `<i></i>${paused ? "Paused" : "Live"}`;
+    $("live").classList.toggle("paused", paused);
+    dirty = true;
+  }
+
+  function interact(pt, dx, dy, start) {
+    const p = view.world(pt.x, pt.y);
+    if (mode === "stir") world.stir(p.x, p.y, dx / view.z, dy / view.z, start);
+    if (mode === "feed" && (start || world.time - lastFeed > 0.22)) {
+      if (foodType === "flake") world.flake(p.x, p.y);
+      else {
+        if (world.food.length >= world.limits.food) { toast("Food limit reached. Let the grazers feed."); return; }
+        world.feed(p.x, p.y);
+      }
+      lastFeed = world.time;
+    }
+    if (mode === "add" && chosen && start) {
+      if (chosen.bacterium) {
+        if (world.food.length > world.limits.food - 20) { toast("Food limit reached. Let the grazers feed."); return; }
+        const y = chosen.benthic ? ground(p.x) - 12 : Math.min(p.y, ground(p.x) - 12);
+        for (let j = 0; j < 20; j++) {
+          const x = p.x + 70 * (world.rand() - 0.5);
+          world.particle(x, chosen.benthic ? ground(x) - 5 - 13 * world.rand() : y + 60 * (world.rand() - 0.5), false, chosen);
+        }
+        world.ripple(p.x, y, chosen.color, 67);
+        if (!view.visible({x: p.x, y}, 0)) centerOn({x: p.x, y});
+        dirty = true;
+        return;
+      }
+      if (chosen.rotifer ? world.rotifers.length >= rotifers.limit : world.cells.length >= world.limits.cells) {
+        toast(chosen.rotifer ? "The rotifer population is full." : "The pond is full.");
+        return;
+      }
+      const c = world.add(chosen.name, p.x, chosen.bottom ? ground(p.x) - chosen.r * 1.3 : p.y);
+      world.record(c, "introduced");
+      world.ripple(c.x, c.y, chosen.color, c.r * 1.6);
+      if (!view.visible(c, 0)) centerOn(c);
+    }
+    dirty = true;
+  }
+
+  function twoFingers() {
+    const [a, b] = pointers.values();
+    return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))};
+  }
+
+  canvas.onpointerdown = e => {
+    if (e.button > 1) return;
+    const p = {x: e.clientX, y: e.clientY};
+    pointers.set(e.pointerId, p);
+    if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
+    if (pointers.size > 1) { pinch = twoFingers(); drag = null; return; }
+    drag = {start: p, last: p, active: false, pan: mode === "inspect" || e.button === 1 || e.shiftKey};
+    hover = null;
+    if (!drag.pan && e.pointerType !== "touch") interact(p, 0, 0, true);
+  };
+  canvas.onpointermove = e => {
+    const p = {x: e.clientX, y: e.clientY};
+    pointer = p;
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+    if (pointers.size > 1) {
+      const now = twoFingers();
+      zoom(view.mag * now.d / pinch.d, now.x, now.y);
+      pinch = now; return;
+    }
+    if (drag) {
+      const dx = p.x - drag.last.x, dy = p.y - drag.last.y;
+      if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > 4) drag.active = true;
+      if (drag.active && drag.pan) {
+        following = false;
+        view.cx -= dx / view.z; view.cy -= dy / view.z;
+        view.constrain();
+      } else if (drag.active && mode !== "add") interact(p, dx, dy, false);
+      drag.last = p;
+    } else if (mode === "inspect" && e.pointerType !== "touch") {
+      hover = pick(p); canvas.style.cursor = hover ? "pointer" : "grab";
+    }
+    dirty = true;
+  };
+  canvas.onpointerup = e => {
+    const p = {x: e.clientX, y: e.clientY};
+    if (drag && !drag.active && mode === "inspect") {
+      const c = pick(p);
+      if (c) detail(c, c.s); else close();
+    } else if (drag && !drag.pan && e.pointerType === "touch" && (!drag.active || mode === "add")) {
+      interact(p, 0, 0, true);
+    }
+    pointers.delete(e.pointerId); drag = null; pinch = pointers.size > 1 ? twoFingers() : null;
+    if (e.pointerType === "touch") pointer = null;
+    dirty = true;
+  };
+  canvas.onpointercancel = e => { pointers.delete(e.pointerId); drag = null; pinch = pointers.size > 1 ? twoFingers() : null; };
+  canvas.onpointerleave = () => { hover = pointer = null; dirty = true; };
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    zoom(view.mag * Math.exp(clamp(-e.deltaY * 0.0016, -0.55, 0.55)), e.clientX, e.clientY);
+  }, {passive: false});
+  for (const btn of document.querySelectorAll("[data-mode]")) btn.onclick = () => {
+    close();
+    if (btn.dataset.mode === "add") { setMode("inspect"); guide(true); }
+    else setMode(btn.dataset.mode);
+  };
+  const lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters});
+  const atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab});
+  $("atlas").onclick = () => toggle("atlas", () => atlas.show());
+  $("web").onclick = () => toggle("web", () => lab.web());
+  $("waterLab").onclick = () => toggle("waterLab", lab.quality);
+  $("dismiss").onclick = close;
+  $("guide").onclick = () => toggle("guide", guide);
+  $("encounters").onclick = () => toggle("encounters", encounters);
+  $("settings").onclick = () => toggle("settings", settings);
+  $("events").onclick = () => toggle("events", log);
+  $("help").onclick = () => toggle("help", help);
+  $("playback").onclick = pause;
+  $("labels").onclick = () => {
+    view.labels = !view.labels; dirty = true;
+    $("labels").setAttribute("aria-pressed", String(view.labels));
+  };
+  $("speed").onclick = () => {
+    $("speeds").hidden = !$("speeds").hidden;
+    $("speed").setAttribute("aria-expanded", String(!$("speeds").hidden));
+  };
+  for (const rate of [0.25, 0.5, 1, 2, 4]) {
+    const btn = document.createElement("button");
+    btn.innerHTML = rate + "&times;";
+    btn.setAttribute("aria-pressed", String(speed === rate));
+    btn.onclick = () => {
+      speed = rate;
+      for (const b of $("speeds").children) b.setAttribute("aria-pressed", String(b === btn));
+      $("speed").firstElementChild.innerHTML = btn.innerHTML;
+      $("speed").click();
+      if (paused) pause();
+    };
+    $("speeds").append(btn);
+  }
+  document.addEventListener("pointerdown", e => {
+    if (!$("speeds").hidden && !$("timeline").contains(e.target)) $("speed").click();
+  });
+  $("more").onclick = () => zoom(view.mag * 1.3);
+  $("less").onclick = () => zoom(view.mag / 1.3);
+  $("mag").onclick = () => zoom(1);
+  $("reset").onclick = home;
+  $("fullscreen").hidden = !document.fullscreenEnabled;
+  $("fullscreen").onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { toast("Full screen is unavailable in this window."); }
+  };
+  document.onfullscreenchange = () => {
+    $("fullscreen").innerHTML = icon(document.fullscreenElement ? "shrink" : "expand");
+    $("fullscreen").title = document.fullscreenElement ? "Exit full screen" : "Full screen";
+    $("fullscreen").setAttribute("aria-label", $("fullscreen").title);
+  };
+  window.onresize = () => { view.resize(); dirty = true; };
+  window.onkeydown = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      close(); setMode("inspect"); $("speeds").hidden = true; $("speed").setAttribute("aria-expanded", "false"); return;
+    }
+    if (e.target.matches("input, select")) return;
+    if (e.key === " " && !e.repeat) { e.preventDefault(); pause(); }
+    const name = {g: "guide", i: "encounters", e: "settings", m: "atlas", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
+    if (name) $(name).click();
+    if (/^[1-4]$/.test(e.key)) document.querySelectorAll("[data-mode]")[Number(e.key) - 1].click();
+    if (e.key.startsWith("Arrow")) {
+      following = false;
+      view.cx += (Number(e.key === "ArrowRight") - Number(e.key === "ArrowLeft")) * 55 / view.z;
+      view.cy += (Number(e.key === "ArrowDown") - Number(e.key === "ArrowUp")) * 55 / view.z;
+      view.constrain(); dirty = true;
+    }
+  };
+
+  function instruments() {
+    $("elapsed").textContent = clock(world.time);
+    $("population").textContent = `${world.cells.length} protists`;
+    atlas.indicator();
+    if (page === "atlas") atlas.update();
+    $("mag").innerHTML = view.mag.toFixed(1) + "&times;";
+    const unit = [10, 20, 50, 100, 200, 500, 1000].filter(v => v * view.z <= 118).pop() || 10;
+    $("ruler").style.width = (unit * view.z) + "px";
+    $("scaleName").innerHTML = unit + " &micro;m";
+    if (page === "detail") updateDetail();
+    if (page === "encounters") refreshEncounters();
+    if (page === "watch") refreshWatch();
+    if (page === "guide" || page === "add") {
+      for (const el of content.querySelectorAll("[data-taxon], [data-rotifer]")) {
+        const count = el.querySelector(".count"), n = String(world.abundance(Pond.types[el.dataset.taxon || el.dataset.rotifer]));
+        if (count.textContent !== n) count.textContent = n;
+      }
+    }
+    if (page === "events") refreshLog();
+    if (page === "seasons") refreshAlmanac();
+    if (page === "web") lab.updateWeb();
+    if (page === "waterLab") lab.updateQuality();
+    if (page === "settings") { view.overview($("map"), world); budgetReadout(); }
+  }
+
+  let last = performance.now(), lastUI = 0, debt = 0;
+  function frame(now) {
+    if (!paused) debt += Math.min(0.1, (now - last) / 1000) * speed;
+    last = now;
+    let iterations = 0;
+    // Never queue a long catch-up run at the expense of input and painting.
+    const started = performance.now();
+    const frameBudget = 24 * Math.max(1, Math.min(3, speed));
+    while (debt >= STEP && iterations < 6 && (!iterations || performance.now() - started < frameBudget)) {
+      world.step(); debt -= STEP; iterations++;
+    }
+    debt = Math.min(STEP, debt);
+    if (dirty || iterations) {
+      if (following && selected && !selected.dead) centerOn(selected);
+      if ((dirty && !following) || now - lastUI > 240 || paused) { instruments(); lastUI = now; }
+      view.draw(world, selected, hover, pointer, mode);
+      drawLens();
+      dirty = false;
+    }
+    requestAnimationFrame(frame);
+  }
+  instruments();
+  frame(last);
+})();
