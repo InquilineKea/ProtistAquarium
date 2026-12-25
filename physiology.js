@@ -61,7 +61,7 @@ const CellLife = (() => {
     for (let k = c.mealBags.length - 1; k >= 0; k--) {
       const bag = c.mealBags[k];
       const before = bag.progress;
-      bag.progress = min(1, before + dt * rate * (0.35 + 0.79 * c.atp) / (bag.duration * (1 + 0.18 * c.plastic)));
+      bag.progress = min(1, before + dt * rate * (0.35 + 0.79 * c.atp) / (bag.duration * (1 + 6 * c.plasticArea / (c.r * c.r))));
       // Acidification precedes absorption. Leave an indigestible fraction.
       const absorbed = max(0, bag.progress - max(0.18, before)) / 0.82;
       const flux = 0.84 * bag.yieldC * absorbed;
@@ -154,7 +154,7 @@ const CellLife = (() => {
       }
     }
     const power = fraction(c.atp / 0.53) * (c.dispersal ? 1 : c.ext) * (1 - c.division * 0.6) /
-      (1 + 0.12 * c.plastic + 0.7 * c.contactStress);
+      (1 + 4 * c.plasticArea / (c.r * c.r) + 0.7 * c.contactStress);
     beat(c, dt, rate, power);
   }
 

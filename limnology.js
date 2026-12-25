@@ -76,10 +76,11 @@ const Limnology = (() => {
     return ph;
   }
 
+  const viscosity = temperature => 0.001 * 1.024 ** (21 - temperature);
+
   // Stokes terminal velocity in micrometers/s, with radius in micrometers.
   function settling(radius, densityContrast, temperature) {
-    const viscosity = 0.001 * 1.024 ** (21 - temperature);
-    return 2 * densityContrast * 9.81 * radius * radius * 1e-6 / (9 * viscosity);
+    return 2 * densityContrast * 9.81 * radius * radius * 1e-6 / (9 * viscosity(temperature));
   }
 
   class Column {
@@ -282,7 +283,7 @@ const Limnology = (() => {
     }
   }
 
-  return {core, N, P, pools, organic, input, inventory, initialize, carbonate, settling, Column};
+  return {core, N, P, pools, organic, input, inventory, initialize, carbonate, viscosity, settling, Column};
 })();
 
 if (typeof module !== "undefined") module.exports = Limnology;

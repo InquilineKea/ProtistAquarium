@@ -1046,31 +1046,55 @@ const Specimens = (() => {
     }
     g.restore();
   }
+  // Body dimensions stay in pond units at every zoom, including inside a host.
+  function plasticBody(g, p, z) {
+    const {color} = Pollution.shapes[p.shape];
+    const half = p.length / 2, r = p.width / 2;
+    const detail = p.width * z >= 4;
+    if (p.shape === "fiber") {
+      const strand = new Path2D();
+      strand.moveTo(-half + r, 0);
+      strand.bezierCurveTo(-half * 0.38, half * 0.42, half * 0.31, -half * 0.44, half - r, 0);
+      g.lineCap = "round";
+      paint(g, strand, null, color + "ce", p.width);
+      if (detail) paint(g, strand, null, "#e3fbffb0", 0.45 * r);
+      return;
+    }
+    if (p.shape === "bead") {
+      const fill = detail ? radial(g, -0.3 * r, -0.36 * r, r * 1.4, [
+        [0, "#fff0f8"], [0.24, color + "bf"], [0.79, "#b53179c9"], [1, color]
+      ]) : color + "d9";
+      paint(g, oval(0, 0, r), fill);
+    } else {
+      g.scale(half, r);
+      const form = path(p.id % 2 ? "M-1,-0.2 L-0.42,-1 L0.73,-0.68 L1,0.26 L0.25,0.47 L0.09,1 L-0.89,0.57Z" :
+        "M-1,0.43 L-0.63,-0.86 L0.07,-0.6 L0.52,-1 L1,0.53 L0.3,1Z");
+      paint(g, form, color + "d9");
+      if (detail) {
+        g.clip(form);
+        paint(g, path("M-1,-1 H1 L0.24,0.11 L-0.58,0.31Z"), "#fff2bf99");
+        paint(g, path("M-1,0 L0.6,0.64 L1,1 H-1Z"), "#954b36aa");
+      }
+    }
+  }
+
   function plastic(g, p, z, highlight = false) {
-    const {size, color} = Pollution.shapes[p.shape], host = p.host;
-    const f = host ? Math.min(size, host.r * 0.12) : size;
-    const r = Math.max(f, (highlight ? 4 : 1.5) / z);
+    const {color} = Pollution.shapes[p.shape], host = p.host;
     g.save();
     if (host) {
       g.translate(host.x, host.y);
       g.rotate(host.a);
       g.translate(host.r * (-0.17 + 0.18 * cos(2.4 * p.id)), host.r * 0.24 * sin(2.4 * p.id));
     } else g.translate(p.x, p.y);
-    g.rotate(p.a); g.scale(r, r);
-    if (highlight || host) paint(g, oval(0, 0, 2), color + "37", color + "b5", 0.15);
-    if (p.shape === "fiber") {
-      const strand = path("M-2,0.5 C-1.5,-2 1.4,1.6 2,-0.6");
-      paint(g, strand, null, "#10212e", 0.87);
-      paint(g, strand, null, color, 0.51);
-    } else {
-      const form = p.shape === "bead" ? oval(0, 0, 1) : path("M-1.16,-0.32 L0.8,-0.91 L1,0.32 L-0.37,1.1Z");
-      paint(g, form, color, "#16202e", 0.23);
-      paint(g, oval(-0.2, -0.27, 0.25, 0.15), "#fffbd8");
+    if (highlight) {
+      const marker = Math.max(4.5 / z, p.length / 2 + 2 / z);
+      paint(g, oval(0, 0, marker), color + "21", p.coat > 0.5 ? "#bef790" : color, 1 / z);
+      if (p.bound > p.capacity * 0.16) paint(g, oval(marker, 0, 1.6 / z), "#ff4c45", "#fff9c9", 0.5 / z);
     }
-    if (p.coat > 0.5) paint(g, oval(0, 0, 1.26), null, "#bef790cc", 0.26);
-    if (p.bound > 0.004) paint(g, oval(0.8, -0.76, 0.38), "#ff4c45", "#fff9c9", 0.11);
+    g.rotate(p.a);
+    plasticBody(g, p, z);
     g.restore();
   }
 
-  return {draw, radial, line, oval, paint, plastic};
+  return {draw, radial, line, oval, paint, plastic, plasticBody};
 })();

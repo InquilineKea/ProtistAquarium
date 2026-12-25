@@ -260,14 +260,13 @@ const Pond = (() => {
       target.v = sample(this.v, x / DX - 0.5, y / DX);
     }
 
-    rotation(c) {
+    rotation(c, shape = (c.s.colony && !c.s.sink) || c.s.rays || c.s.name === "Chlorella" ? 0 : 0.58) {
       // Jeffery rotation of a small ellipsoid in the local rate-of-strain field.
       const x = c.x / DX, y = c.y / DX, h = 0.5;
       const ux = sample(this.u, x + h, y - h) - sample(this.u, x - h, y - h);
       const uy = sample(this.u, x, y) - sample(this.u, x, y - 1);
       const vx = sample(this.v, x, y) - sample(this.v, x - 1, y);
       const vy = sample(this.v, x - h, y + h) - sample(this.v, x - h, y - h);
-      const shape = (c.s.colony && !c.s.sink) || c.s.rays || c.s.name === "Chlorella" ? 0 : 0.58;
       return ((vx - uy) + shape * ((vx + uy) * cos(2 * c.a) + (vy - ux) * sin(2 * c.a))) / (2 * DX);
     }
 
@@ -440,7 +439,7 @@ const Pond = (() => {
         s, x, y, r, a: angle, id: ++this.id, phase: this.rand() * TAU, age: 0, gen: 1,
         energy: 0.42 + this.rand() * 0.44, u: 0, v: 0, turn: 0, meals: 0, gut: 0, flash: 0,
         rest: 0, recoil: 0, ext: 1, activity: "Drifting", chase: null,
-        plastic: 0, contactStress: 0, lastZone: basin.zone(x), crossings: 0,
+        plastic: 0, plasticArea: 0, contactStress: 0, lastZone: basin.zone(x), crossings: 0,
         leaf: null, fear: null, refuge: null, pursuit: null, held: null, heldBy: null,
         sx: 0, sy: 0, patches: 0, touched: false, foodAngle: null, caught: null,
         lastMeal: "", lastGraze: false, cyst: false, mate: null, infection: null, carrier: null,

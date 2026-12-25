@@ -283,6 +283,12 @@ input[type=checkbox] { width: 17px; height: 17px; }
 .polyKey span::before { content: ""; display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .polyKey span:nth-child(2)::before { width: 14px; height: 3px; transform: rotate(-33deg); }
 .polyKey span:last-child::before { transform: rotate(55deg); border-radius: 1px; }
+#particleSample { margin: 9px 0; padding: 0 10px 10px; border: 1px solid var(--stroke); border-radius: 13px; text-align: center; background: #061b23; }
+#particleSample button { min-width: 42px; min-height: 38px; font-size: 19px; }
+#pieceName { text-transform: capitalize; font: 18px Georgia, serif; }
+#pieceLens { display: block; width: 100%; border-radius: 8px; background: radial-gradient(ellipse,#17424b,#03161d); }
+#pieceSize { margin: 7px 0 3px; font: 13px var(--mono); color: var(--lime); }
+#pieceFate { display: block; font-size: 12px; }
 #transportStats { margin-top: 12px; }
 #carriers { max-height: 130px; overflow-y: auto; scrollbar-width: thin; }
 #carriers .pairLink { font-style: italic; }

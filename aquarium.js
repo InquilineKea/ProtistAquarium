@@ -308,10 +308,11 @@
     const tag = group ? ` #${c.id}` : "";
     let html = "";
     if (c.plastic) {
-      html += row("Plastic inside" + tag, `${c.plastic} pieces`);
+      html += row("Plastic inside" + tag, `${c.plastic} ${c.plastic === 1 ? "piece" : "pieces"}`);
       if (!group) {
         const pieces = world.pollution.particles.filter(p => p.host === c);
-        html += `<small class="polymer">${pieces.map(p => `${p.shape} ${p.id}${p.transfers ? " via prey" : ""}`).join(", ")}</small>` +
+        html += `<small class="polymer">${pieces.map(p => `${p.shape} #${p.id} / ${Pollution.dimensions(p)}${p.transfers ? " via prey" : ""}`).join("<br>")}</small>` +
+          row("Dry plastic mass", `${pieces.reduce((v, p) => v + p.massPg, 0).toFixed(2)} pg`) +
           row("Pollutant on plastic", pieces.reduce((v, p) => v + p.bound, 0).toFixed(4));
       }
     }

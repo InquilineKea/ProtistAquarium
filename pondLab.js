@@ -127,7 +127,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
   }
 
   const load = world.pollution;
-  let site, source = "storm", strength = 1;
+  let site, source = "storm", strength = 1, particleId;
   const full = `No pulse added. The pond can track ${Pollution.limit} pieces. Net loose particles or choose a smaller dose.`;
 
   function expose(c) {
@@ -168,14 +168,24 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
           <div id="partition"></div>
           <div id="compartments"></div>
           <div class="polyKey"><span>Beads</span><span>Fibers</span><span>Shards</span></div>
-          <small>Green rims mark surface fouling. Red dots mark adsorbed pollutant. Plastic is not food.</small>
+          <div id="particleSample" hidden>
+            <div class="ends">
+              <button id="prevPiece" aria-label="Previous particle">&larr;</button>
+              <strong id="pieceName"></strong>
+              <button id="nextPiece" aria-label="Next particle">&rarr;</button>
+            </div>
+            <canvas id="pieceLens" width="640" height="144" aria-label="Magnified plastic particle with a five micrometer scale bar"></canvas>
+            <div id="pieceSize"></div>
+            <small id="pieceFate"></small>
+          </div>
+          <small>Natural view shows actual model sizes. Use Microplastics to find tiny pieces. Rings mark positions, green rims show fouling and red dots show bound pollutant.</small>
           <div id="transportStats"></div>
           <div id="carriers"></div>
           <button id="plasticTrial" class="wide">${icon("pair")}Try a plastic food chain</button>
           <button id="transfers" class="wide">${icon("net")}Trace plastic in meals</button>
           <h3>Cleanup</h3>
           <div class="split labButtons"><button id="netFree">Net free pieces</button><button id="filterWater">Filter water</button></div>
-          <small>Filtering removes half the water-column silt and dissolved pollutant. Neither action clears the bed or an animal's gut.</small>
+          <small>Netting assumes perfect capture of free pieces, even the finest ones. Filtering halves suspended silt and dissolved pollutant. Neither clears sediment or guts.</small>
           <details class="accounting"><summary>Pollution balance</summary><div id="chemicalLedger"></div></details>
           <h3>Recent observations</h3><div id="pollutionHistory"></div>
         </section>
@@ -210,7 +220,14 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
       changeLayer(changeLayer());
       updateQuality();
     };
-    $("applyPulse").onclick = () => apply(() => load.dose(source, site.x, site.y, strength));
+    $("applyPulse").onclick = () => apply(() => {
+      const first = load.serial + 1;
+      const ok = load.dose(source, site.x, site.y, strength);
+      if (load.serial >= first) particleId = first;
+      return ok;
+    });
+    $("prevPiece").onclick = () => samplePiece(-1);
+    $("nextPiece").onclick = () => samplePiece(1);
     $("filterWater").onclick = () => apply(() => load.clean("filter"));
     $("netFree").onclick = () => apply(() => load.clean("net"));
     $("plasticTrial").onclick = () => encounters(Encounters.samples.find(s => s.plasticTrial));
@@ -250,9 +267,38 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
     g.restore();
   }
 
+  function samplePiece(direction = 0) {
+    const pieces = load.particles, count = pieces.length;
+    $("particleSample").hidden = !count;
+    if (!count) return;
+    const index = Math.max(0, pieces.findIndex(p => p.id === particleId));
+    const p = pieces[(index + direction + count) % count];
+    const canvas = $("pieceLens");
+    if (canvas.dataset.piece !== String(p.id)) {
+      particleId = p.id;
+      canvas.dataset.piece = p.id;
+      $("pieceName").textContent = `${p.shape} #${p.id}`;
+      $("pieceSize").textContent = `${Pollution.dimensions(p)} / ${p.massPg.toFixed(2)} pg`;
+      const g = canvas.getContext("2d"), z = 20;
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.save();
+      g.translate(canvas.width / 2, 65);
+      g.scale(z, z);
+      Specimens.plasticBody(g, p, z);
+      g.restore();
+      g.fillStyle = "#c1e9df"; g.font = "24px Consolas, monospace";
+      g.fillText("5 \u00b5m", 20, 107);
+      g.fillRect(20, 118, 5 * z, 3);
+    }
+    $("prevPiece").disabled = $("nextPiece").disabled = count < 2;
+    const location = p.host ? `Inside ${p.host.s.name} #${p.host.id}` : p.bed ? "On bed" : "In water";
+    $("pieceFate").textContent = `${location} / ${pct(p.coat)} fouled / ${pct(p.bound / p.capacity)} binding sites occupied`;
+  }
+
   function updateQuality() {
     const w = world.water, i = w.cell(site.x, site.y), s = load.stats;
     sampleMap();
+    samplePiece();
     $("position").textContent = `${(site.x / 1000).toFixed(2)} mm / ${(site.y / 1000).toFixed(2)} mm deep`;
     for (const b of $("labLayers").children) b.setAttribute("aria-pressed", String(changeLayer() === b.textContent));
     $("sampleSite").innerHTML = row("Light / oxygen", `${pct(w.light[i])} / ${pct(w.o[i])}`) +
@@ -262,7 +308,8 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
     const parts = [["Free", s.free], ["Bed", s.bed], ["Inside", s.inside], ["Removed", load.removed]];
     $("partition").innerHTML = parts.map(([, n]) => `<i style="flex:${n}"></i>`).join("");
     $("compartments").innerHTML = parts.map(([name, n]) => `<span>${name}<b>${n}</b></span>`).join("");
-    $("transportStats").innerHTML = row("Swallowed / expelled", `${load.swallowed} / ${load.egested}`) +
+    $("transportStats").innerHTML = row("Dry plastic in pond", `${s.polymerPg.toFixed(1)} pg`) +
+      row("Swallowed / expelled", `${load.swallowed} / ${load.egested}`) +
       row("Pieces passed in prey", load.passed);
     const hosts = [...new Set(load.particles.map(p => p.host).filter(Boolean))].sort((a, b) => b.plastic - a.plastic);
     const carriers = $("carriers"), key = hosts.map(c => `${c.id}:${c.plastic}`).join();
