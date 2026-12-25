@@ -27,7 +27,29 @@ const Optics = (() => {
     g.stroke();
   }
 
-  function lens(canvas, world, c, expanded, vector) {
+  function cellLabels(g, c, ox, oy, z, angle) {
+    const scale = c.r * z / 100;
+    function callout({x, y}, label, color, left, top) {
+      const px = ox + scale * (x * cos(angle) - y * sin(angle));
+      const py = oy + scale * (x * sin(angle) + y * cos(angle));
+      const edge = left ? 34 : g.canvas.width - 34;
+      const elbow = left ? 244 : g.canvas.width - 244;
+      g.strokeStyle = color; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(px, py); g.lineTo(elbow, top); g.lineTo(edge, top); g.stroke();
+      paint(g, oval(px, py, 5), color, "#06212e", 1.5);
+      g.fillStyle = color; g.textAlign = left ? "left" : "right";
+      g.fillText(label, edge, top - 12);
+    }
+    g.save();
+    g.font = "bold 28px 'Trebuchet MS', sans-serif";
+    g.shadowBlur = 7; g.shadowColor = "#04161e";
+    callout({x: 23, y: -19}, "Mitochondria", "#ffd491", false, 84);
+    callout(Specimens.waterSite(c, 0), "Water pump", "#94f8ff", true, 545);
+    if (c.mealBags.length) callout(Specimens.mealSite(c, 0), "Food vacuole", "#ffbcdb", false, 545);
+    g.restore();
+  }
+
+  function lens(canvas, world, c, expanded, vector, labels) {
     const g = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
     const {r, x, y, s} = c;
     const radius = c.s.rays ? 2.68 : c.s.neck ? 3.3 : c.division || c.edge || s.trunk || s.suctor || s.collar ? 2.05 : 1.72;
@@ -67,6 +89,9 @@ const Optics = (() => {
     }
     g.restore();
     if (expanded) {
+      if (labels && c.vacuoles && !c.s.colony && !c.cyst && !c.heldBy && !c.s.contractile) {
+        cellLabels(g, c, ox, oy, z, c.a + tilt);
+      }
       const scale = [1, 2, 5, 10, 20, 50, 100].filter(d => d * z < 0.19 * w).pop() || 1;
       const end = 32 + scale * z;
       const color = "#c2e6db";
@@ -82,15 +107,48 @@ const Optics = (() => {
 
   const marks = ["#ffbd96", "#77e8f7", "#d0fb91"];
 
+  // Backtrack instantaneous streamlines from the intake transect. Arrowheads
+  // point downstream, also when the net current is flowing out of the mouth.
+  function feedingCurrents(g, w, c, z, color) {
+    if (c.dispersal || c.ext <= 0.85) return;
+    const dx = cos(c.a), dy = sin(c.a), v = {};
+    const x = c.x + 1.1 * c.r * dx, y = c.y + 1.1 * c.r * dy;
+    g.save();
+    for (let j = -2; j <= 2; j++) {
+      const side = 0.275 * j * c.r;
+      let px = x - dy * side, py = y + dx * side;
+      const track = new Path2D();
+      track.moveTo(px, py);
+      for (let k = 0; k < 36; k++) {
+        if (px < 25 || px >= Pond.W - 25 || py < 25 || py >= Pond.ground(px)) break;
+        w.flow(px, py, v);
+        const speed = Math.hypot(v.u, v.v);
+        if (speed < 0.5) break;
+        const ux = v.u / speed, uy = v.v / speed;
+        if (k === 4 || k === 17) {
+          for (const sign of [-1, 1]) line(g, px, py, px - (11 * ux + sign * 5 * uy) / z,
+            py - (11 * uy - sign * 5 * ux) / z, color, 2.3 / z);
+        }
+        px -= 4 * ux; py -= 4 * uy;
+        track.lineTo(px, py);
+      }
+      paint(g, track, null, color + "a0", 1.7 / z);
+    }
+    const r = 0.55 * c.r;
+    line(g, x - dy * r, y + dx * r, x + dy * r, y - dx * r, color, 3 / z);
+    g.restore();
+  }
+
   // A common, unrotated coordinate frame keeps both sides of the encounter in
   // view. Only the lens changes scale; agents stay in their original tank.
   function encounter(canvas, world, group) {
     const g = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
     const alive = group.filter(c => !c.dead && c.section === world.section);
+    const pumps = group.length === 2 && group.every(c => c.intake);
     const frame = alive.length ? alive : group;
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
     for (const c of frame) {
-      const r = c.r * (c.s.neck ? 3 : c.s.suctor || c.s.rays ? 2 : 1.35) + 20;
+      const r = c.r * (pumps ? 2.55 : c.s.neck ? 3 : c.s.suctor || c.s.rays ? 2 : 1.35) + 20;
       left = Math.min(left, c.x - r); right = Math.max(right, c.x + r);
       top = Math.min(top, c.y - r); bottom = Math.max(bottom, c.y + r);
     }
@@ -124,6 +182,7 @@ const Optics = (() => {
     }
     g.globalAlpha = 1;
     for (const c of alive) {
+      if (pumps) feedingCurrents(g, water, c, z, marks[group.indexOf(c)]);
       const site = c.patch && c.age < c.patch.until ? c.patch : c.departure;
       if (site) {
         const color = marks[group.indexOf(c)];
@@ -185,8 +244,8 @@ const Optics = (() => {
       line(g, 68, y(v), w - 16, y(v), "#a6d6cc38", 2);
       g.fillText(percentage ? `${v * 100}%` : v, 61, y(v) + 6);
     }
-    g.fillText(`${series.at(-1).time}s`, w - 15, h - 9);
-    g.textAlign = "left"; g.fillText(`${start}s`, 68, h - 9);
+    g.fillText(`${+series.at(-1).time.toFixed(1)}s`, w - 15, h - 9);
+    g.textAlign = "left"; g.fillText(`${+start.toFixed(1)}s`, 68, h - 9);
     for (const [i, key] of keys.entries()) {
       g.beginPath();
       for (const p of series) g.lineTo(x(p), y(p[key]));

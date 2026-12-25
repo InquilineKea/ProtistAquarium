@@ -263,6 +263,30 @@ const Pond = (() => {
       target.v = sample(this.v, x / DX - 0.5, y / DX);
     }
 
+    intakeAt(c, out) {
+      const x = cos(c.a), y = sin(c.a);
+      let inward = 0, across = 0;
+      // Sample the solved field, including neighbors, across the oral disc.
+      for (let j = -1; j <= 1; j++) {
+        this.flow(c.x + c.r * (1.1 * x - 0.55 * j * y), c.y + c.r * (1.1 * y + 0.55 * j * x), out);
+        inward -= x * out.u + y * out.v;
+        across += Math.abs(x * out.v - y * out.u);
+      }
+      out.inward = inward / 3;
+      out.across = across / 3;
+      out.load = clamp((0.55 * out.across - out.inward) / 55, 0, 1);
+      out.delivery = (0.25 + 1.5 * Math.max(0, out.inward) / (24 + Math.abs(out.inward))) /
+        (1 + out.across / 85);
+      return out;
+    }
+
+    pump(c) {
+      if (!c.intake || c.dead || c.dispersal || c.ext <= 0.85 || c.heldBy || c.stun > 0) return;
+      const m = c.r * 0.76, ux = cos(c.a), uy = sin(c.a);
+      const strength = (c.s.pump ?? 71) * c.motor;
+      this.impulse(c.x + m * ux, c.y + m * uy, -ux * strength, -uy * strength, c.r + 51);
+    }
+
     rotation(c, shape = (c.s.colony && !c.s.sink) || c.s.rays || c.s.name === "Chlorella" ? 0 : 0.58) {
       // Jeffery rotation of a small ellipsoid in the local rate-of-strain field.
       const x = c.x / DX, y = c.y / DX, h = 0.5;
@@ -384,7 +408,7 @@ const Pond = (() => {
       this.counts = Object.fromEntries(species.map(s => [s.name, 0]));
       this.time = this.tick = 0;
       this.id = section * 1000000;
-      this.current = this.richness = this.light = this.sun = this.aeration = 1;
+      this.current = this.richness = this.light = this.sun = this.aeration = this.osmosis = 1;
       this.temperature = 21;
       this.climate = new succession.Climate();
       this.seasonal = false;
@@ -675,11 +699,22 @@ const Pond = (() => {
       }
       c.activity = c.ext < 0.4 ? "Contracted" : c.ext < 0.89 ? "Extending" : "Filter feeding";
       if (c.ext > 0.89 && c.age - c.ignoredAt < 1.4) c.activity = "Ignoring a familiar tap";
-      if (c.ext > 0.85 && this.tick % 2 === 0 && dt) {
-        const m = c.r * 0.76, ux = cos(c.a), uy = sin(c.a);
-        const strength = (c.s.pump ?? 71) * c.motor;
-        this.water.impulse(c.x + m * ux, c.y + m * uy, -ux * strength, -uy * strength, c.r + 51);
-      }
+      if (this.tick % 2 === 0 && dt) this.water.pump(c);
+    }
+
+    comparePumps(a, b) {
+      // Freeze geometry and motor effort. Borrow only the read-only terrain
+      // and drag maps; never consume the live solver's accumulated forces.
+      const probe = Object.create(this.water);
+      for (const key of ["fx", "fy", "u", "v", "u2", "v2"]) probe[key] = new Float32Array(NX * NY);
+      const still = {current: 0, climate: this.climate, basin: this.basin, waterTemperature: this.waterTemperature};
+      const read = pair => {
+        probe.pump(a);
+        if (pair) probe.pump(b);
+        probe.solve(still);
+        return probe.intakeAt(a, {}).inward;
+      };
+      return {alone: read(false), together: read(true), time: this.time};
     }
 
     index() {
@@ -819,7 +854,7 @@ const Pond = (() => {
       // Attached matrix limits access. Surface feeders scrape it away first,
       // exposing biomass to the next grazer rather than creating more food.
       const cover = filter ? 0 : lake.core.monod(w.eps[site], 0.025);
-      const hazard = c.motor * (filter ? 0.85 : 0.27) * lake.core.monod(stock, 0.08);
+      const hazard = c.motor * (c.intake?.delivery ?? 1) * (filter ? 0.85 : 0.27) * lake.core.monod(stock, 0.08);
       if (this.rand() >= lake.core.fraction(hazard, dt)) return;
       const stripped = Math.min(w.eps[site], cover * 0.024);
       if (stripped) {
@@ -1135,7 +1170,7 @@ const Pond = (() => {
         if (hit && p.s.bacterium) {
           // Type-II encounter hazard, followed by the explicit mouth handling time.
           const stock = c.patches || 1;
-          hit = this.rand() < lake.core.fraction(23 * stock / (stock + 2.8) * c.motor, dt);
+          hit = this.rand() < lake.core.fraction(23 * stock / (stock + 2.8) * c.motor * (c.intake?.delivery ?? 1), dt);
         }
         if (hit && s.parasite) cycles.attach(this, c, p);
         else if (hit) this.eat(c, p);
@@ -1157,6 +1192,8 @@ const Pond = (() => {
       child.energy = c.energy *= 0.5;
       child.body = c.body *= 0.5;
       child.atp = c.atp;
+      child.mito.potential = c.mito.potential;
+      child.waterLoad = c.waterLoad;
       child.partnerC = c.partnerC *= 0.5;
       child.symbionts = c.symbionts = c.partnerC / 0.18;
       child.armor = c.armor;
@@ -1196,6 +1233,7 @@ const Pond = (() => {
       }
       if (c.cyst) {
         c.activity = "Resting cyst";
+        c.respiration = c.assimilation = c.mito.synthesis = 0;
         c.x = clamp(c.x + c.u * dt, c.r + 26, W - c.r - 26);
         c.y = clamp(c.y + (c.v + lake.settling(0.53 * c.r, 9, this.waterTemperature)) * dt, c.r + 26, ground(c.x) - c.r);
         if (this.time - c.since >= 3 && c.chase && w.o[this.water.cell(c.x, c.y)] > 0.32) {
@@ -1205,8 +1243,12 @@ const Pond = (() => {
         }
         return;
       }
+      if (c.intake) {
+        if (c.dispersal) c.intake.load = 0;
+        else w.intakeAt(c, c.intake);
+      }
       life.metabolize(c, dt, rate, w, i, w.light[i]);
-      life.actuate(c, dt, rate);
+      life.actuate(c, dt, rate, this.osmosis);
       if (s.rotifer) rotifers.prepare(c, this, i, dt);
       this.contacts.signal(c, dt, i);
       if (s.name === "Vorticella") behavior.reassess(this, c, dt);

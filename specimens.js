@@ -858,13 +858,6 @@ const Specimens = (() => {
           line(g, 66 + u * 156, end * u - 4, 63 + u * 156, end * u + 8, col, 1.3);
         }
       }
-      if (s.name === "Paramecium" || s.name === "P. bursaria") {
-        for (const x of [-58, 56]) {
-          const r = c.vacuoles ? 1.6 + 10.5 * sqrt(c.vacuoles[x < 0 ? 0 : 1]) : 8;
-          for (let j = 0; j < 9; j++) line(g, x, -1, x + 16 * cos(j * 0.698), 16 * sin(j * 0.698) - 1, "#fff6cfed", 1.15);
-          bubble(g, x, -1, r, "#fff3c3");
-        }
-      }
       if (s.neck) {
         const reach = 100 * (c.reach || 3 * c.r) / c.r;
         const p = new Path2D(); p.moveTo(60, 0); p.bezierCurveTo(114, 57 * cos(t), reach * 0.8, -48 * sin(t), reach, 0);
@@ -899,7 +892,18 @@ const Specimens = (() => {
     paint(g, p, null, "#eafffcbe", width * 0.28);
   }
 
-  function organelles(g, c) {
+  function mealSite(c, j) {
+    const f = c.mealBags[j].progress;
+    return {x: c.s.anchor ? 55 - 92 * f : 63 - 121 * f,
+      y: (j % 2 ? -1 : 1) * (8 + 10 * sin(f * PI))};
+  }
+
+  function waterSite(c, j) {
+    if (c.vacuoles.length === 2) return {x: j ? 56 : -58, y: -1};
+    return c.s.anchor ? {x: 26, y: 26} : {x: -52, y: 4};
+  }
+
+  function organelles(g, c, detailed) {
     if (c.s.name === "P. bursaria") {
       const rand = random(34);
       for (let i = 0; i < 108 * (c.symbionts ?? 0.84); i++) {
@@ -907,12 +911,32 @@ const Specimens = (() => {
         paint(g, oval(d * 88 * cos(a), d * 35 * sin(a), 3 + 1.7 * rand()), "#78cb32ca", "#e0ff8db5", 0.8);
       }
     }
+    if (c.vacuoles && !c.s.colony) {
+      for (const [j, fill] of c.vacuoles.entries()) {
+        const {x, y} = waterSite(c, j);
+        const r = 1.6 + 10.5 * sqrt(fill);
+        if (c.vacuoles.length === 2) for (let k = 0; k < 9; k++) {
+          line(g, x, y, x + 16 * cos(k * 0.698), 16 * sin(k * 0.698) + y, "#bcfaffdc", 1.15);
+        }
+        bubble(g, x, y, r, "#74f5ff");
+        if (fill < 0.1 && c.pulses) paint(g, oval(x, y, 8 + fill * 85), null, "#adffffbb", 1.1);
+      }
+      if (detailed) for (const [x, y, angle] of [[23, -19, 0.36], [-27, 17, -0.5], [2, -26, 0.14]]) {
+        g.save();
+        g.translate(x, y); g.rotate(angle);
+        paint(g, oval(0, 0, 11, 4.7), "#3e261c", "#ffbb76", 1.1);
+        g.globalAlpha *= 0.1 + 0.9 * c.mito.potential;
+        paint(g, oval(0, 0, 10, 4), "#e37323");
+        paint(g, path("M-8,0 L-6,-2 L-4,2 L-2,-3 L0,3 L2,-3 L4,2 L6,-2 L8,0"), null, "#fff5a8", 1.3);
+        g.restore();
+      }
+    }
     if (c.mealBags) for (let j = 0; j < c.mealBags.length; j++) {
       const b = c.mealBags[j], f = b.progress;
-      const x = c.s.anchor ? 55 - 92 * f : 63 - 121 * f;
-      const y = (j % 2 ? -1 : 1) * (8 + 10 * sin(f * PI));
+      const {x, y} = mealSite(c, j);
       const r = (b.big ? 17 : 10) * (1 - 0.44 * f);
-      bubble(g, x, y, r, f < 0.18 ? "#ffffff" : "#fec679");
+      bubble(g, x, y, r, b.fused ? "#ffa6cc" : "#fff3e9");
+      if (detailed) paint(g, oval(x, y, r + 1), null, b.fused ? "#ff96ca" : "#ffe1f2", 1.55);
       const bits = 1 + Math.floor(5 * (1 - f));
       for (let k = 0; k < bits; k++) {
         const a = TAU * k / bits + f * 5;
@@ -1015,7 +1039,7 @@ const Specimens = (() => {
         g.scale(d, d); body(g, c, false, t); g.restore();
       }
     }
-    if (screenR > 9) organelles(g, c);
+    if (screenR > 9) organelles(g, c, screenR > 65);
     if (c.mate) {
       const side = c.id < c.mate.id ? -1 : 1;
       const offset = 10 + 39 * sin(PI * c.exchange);
@@ -1096,5 +1120,5 @@ const Specimens = (() => {
     g.restore();
   }
 
-  return {draw, radial, line, oval, paint, plastic, plasticBody};
+  return {draw, radial, line, oval, paint, plastic, plasticBody, mealSite, waterSite};
 })();

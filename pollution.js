@@ -232,7 +232,7 @@ const Pollution = (() => {
         const span = p.width + (p.length - p.width) * Math.abs(sin(p.a - c.a));
         if (span > c.r * 0.24) continue;
         const capture = min(1, p.diameter / (0.05 * c.r));
-        const hazard = (c.s.filtersPOM || c.s.corona ? 2.8 : 1.6) * c.motor * (0.65 + p.coat) * capture;
+        const hazard = (c.s.filtersPOM || c.s.corona ? 2.8 : 1.6) * c.motor * (c.intake?.delivery ?? 1) * (0.65 + p.coat) * capture;
         if (this.random() < -Math.expm1(-dt * hazard)) { this.moveTo(p, c); return; }
       }
     }

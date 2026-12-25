@@ -186,6 +186,22 @@ input[type=checkbox] { width: 17px; height: 17px; }
 .microscope #stage { position: sticky; align-self: start; top: 0; }
 .microscope #lens { max-height: min(47vh, 386px); }
 .microscope #readings .eyebrow { margin-top: 3px; }
+#cellLab, .flowTest {
+  border-block: 1px solid var(--stroke); padding-block: 13px; margin-bottom: 14px;
+  background: linear-gradient(115deg, #3a8b8b0a, transparent);
+}
+#cellTrace { display: block; width: 100%; border-radius: 10px; background: #03161c; }
+#cellLab .row, #mouthFlow .row, #pumpTest .row { font-size: 13px; margin: 6px 0; flex-wrap: wrap; }
+#cellStats .barValue, #mouthFlow .barValue { margin-bottom: 5px; }
+#cellLab .plotKey { font-size: 13px; }
+#cellTools { margin-bottom: 12px; }
+#cellTools .labButtons { margin-top: 0; }
+#cellLab #inflow { margin: 6px 0 9px; }
+#bellTrials button, #organelleLabels, #restrict { min-width: 0; white-space: normal; }
+.flowTest .ends { display: flex; }
+.flowTest strong { font: 19px Georgia, serif; }
+#comparePumps { border: 1px solid var(--stroke); }
+#pumpTest .row:last-child b { color: #91eefa; }
 #individual .row { margin-bottom: 7px; }
 #individual .barValue { margin-bottom: 11px; }
 #individual { margin-bottom: 14px; }

@@ -22,6 +22,7 @@
   let following = false, speed = 1, paused = false, dirty = true, timer, lastFeed = -1;
   let foodType = "mixed";
   let watched = null, sampleIndex = 0;
+  let cellTrace = [];
   const engine = new PondEngine.Engine(world, () => queueMicrotask(engineChanged));
   const invalidate = () => engine.invalidate();
   let sampleTime = performance.now(), sampleTick = 0, ticksPerSecond = 0;
@@ -233,6 +234,7 @@
       back = depth.show;
     }
     setMode("inspect");
+    if (selected !== c) cellTrace = [];
     selected = c;
     const eats = s.diet?.map(name => name === "Bacteria" ? "bacteria" : name) || [];
     if (s.filmGrazer) eats.push("biofilm");
@@ -253,13 +255,29 @@
             <button id="pulse">Stir</button>
             <button id="freeze"></button>
           </div>
+          ${c?.mito ? `<div class="lensOnly" id="cellTools">
+            <div class="split labButtons">
+              ${c.vacuoles && !s.colony && !s.contractile ? '<button id="organelleLabels" aria-pressed="true">Labels</button>' : ""}
+              <button id="restrict"></button>
+            </div>
+            <small>Pause this cell's respiration for 9 simulated seconds. Watch the membrane potential fall before ATP runs low.</small>
+          </div>` : ""}
           <p class="lensOnly muted">${s.rotifer ? "Watch the beating crown, paired jaws and food moving through the gut." :
             s.animal ? "Animal-aligned view. Watch the clawed legs and pumping pharynx." :
             s.bacterium ? "Each marker stands for a patch of bacteria. This view shows a representative cell." :
-            "Cell-aligned view. Gold rims mark digesting food."} Arrows show the local current.</p>` : ""}
+            "Cell-aligned view. Pink rims mark fused food vacuoles. Organelle positions are schematic."} Arrows show the local current.</p>` : ""}
       </div>
       <div id="readings">
       <div class="eyebrow" style="color:${s.color}">${s.group} &middot; ${s.role}</div>
+      ${c?.mito ? `<div class="lensOnly" id="cellLab">
+        <h3>Cell energy &middot; last 20 s</h3>
+        <canvas id="cellTrace" width="640" height="158" aria-label="Relative ATP and mitochondrial potential over time"></canvas>
+        <div class="plotKey"><span id="atpKey"></span><span id="mitoKey"></span></div>
+        <div id="cellStats"></div>
+        ${c.vacuoles ? `<label class="row">Water influx <output id="inflowValue"></output></label>
+          <input id="inflow" aria-label="Section osmotic water influx" type="range" min="0" max="2.5" step="0.1" value="${world.osmosis}">
+          <small>Applies to this section. 1&times; is normal freshwater. Excess water slows movement and pumping.</small>` : ""}
+      </div>` : ""}
       ${s.habitat ? row("Typical habitat", s.habitat) : ""}
       <div id="individual"></div>
       ${cellular && !s.bacterium ? `<button id="expose" class="wide">${icon("drop")}Release plastic nearby</button>` : ""}
@@ -276,6 +294,22 @@
       <p>Energy source: ${eats.join(", ")}.${enemies.length ? "<br>Prey of: " + enemies.join(", ") + "." : ""}</p>
       <div id="local"></div></div>`, back);
     $("actualMeals").onclick = () => lab.web(s.name);
+    if ($("organelleLabels")) $("organelleLabels").onclick = () => {
+      const btn = $("organelleLabels");
+      btn.setAttribute("aria-pressed", String(btn.getAttribute("aria-pressed") !== "true"));
+      dirty = true;
+    };
+    if ($("restrict")) $("restrict").onclick = () => {
+      if (selected.dead || selected.cyst) return;
+      const m = selected.mito;
+      m.restrictedUntil = m.restrictedUntil > selected.age ? 0 : selected.age + 9;
+      if (paused) toast("Resume to see the cell respond.");
+      dirty = true;
+    };
+    if ($("inflow")) $("inflow").oninput = () => {
+      world.osmosis = Number($("inflow").value);
+      dirty = true;
+    };
     if ($("expose")) $("expose").onclick = () => lab.expose(selected);
     if (cellular) {
       if (!c) {
@@ -321,8 +355,11 @@
       };
     } else portrait($("portrait"), s, 226, 127);
     $("track").onclick = () => {
-      if (!selected || selected.dead) selected = find(s);
-      if (!selected) { toast("No living example. Use Add life."); return; }
+      if (!selected || selected.dead) {
+        const other = find(s);
+        if (!other) { toast("No living example. Use Add life."); return; }
+        detail(other, s, true, back);
+      }
       following = !following;
       if (following) {
         if (panel.classList.contains("microscope")) $("lensButton").click();
@@ -434,12 +471,48 @@
   function drawLens() {
     if (page === "watch") { Optics.encounter($("lens"), world, watched); return; }
     if (page !== "detail" || !selected || selected.plant || selected.dead) return;
-    Optics.lens($("lens"), world, selected, panel.classList.contains("microscope"), $("vectors").getAttribute("aria-pressed") === "true");
+    Optics.lens($("lens"), world, selected, panel.classList.contains("microscope"), $("vectors").getAttribute("aria-pressed") === "true",
+      $("organelleLabels")?.getAttribute("aria-pressed") === "true");
+  }
+
+  function cellScope(c) {
+    const m = c.mito;
+    const remaining = m.restrictedUntil - c.age;
+    $("restrict").textContent = remaining > 0 ? `Restore / ${remaining.toFixed(1)} s` : "Pause respiration";
+    $("restrict").disabled = !!c.cyst;
+    $("atpKey").textContent = `ATP ${pct(c.atp)}`;
+    $("mitoKey").textContent = `Potential ${pct(m.potential)}`;
+    if (!cellTrace.length || world.time > cellTrace.at(-1).time) {
+      cellTrace.push({time: world.time, atp: c.atp, potential: m.potential});
+      while (world.time - cellTrace[0].time > 20) cellTrace.shift();
+    }
+    Optics.traces($("cellTrace"), cellTrace, ["atp", "potential"], 1, true);
+    let html = row("ATP synthesis", `${m.synthesis.toFixed(3)} /s`) +
+      row("Oxygen index", pct(c.oxygen)) + row("Respiration", `${c.respiration.toFixed(4)} C/s`);
+    if (c.intake && !c.dispersal) html += row("Mouth inflow", `${world.water.intakeAt(c, {}).inward.toFixed(1)} &micro;m/s`);
+    if (c.s.diet.length) {
+      html += `<h3>Food vacuoles &middot; ${c.mealBags.length}</h3>`;
+      html += c.mealBags.length ? c.mealBags.map(b =>
+        meter(`${b.name} / pH ${b.ph.toFixed(1)}`, b.progress, b.fused ? "#ff9bc9" : "#ffe1f2") +
+        `<small>${b.fused ? "Lysosome fused" : "Acidifying"} &middot; ${b.remaining.toFixed(3)} C left</small>`).join("") :
+        "<small>No meal inside. Offer food to try a capture.</small>";
+    }
+    if (c.vacuoles) {
+      html += `<h3>Contractile vacuoles</h3>` +
+        c.vacuoles.map((f, j) => meter(`Filling ${j + 1}`, f, "#91eefa")).join("") +
+        row("Discharges", c.pulses) + row("Water backlog", `${c.waterLoad.toFixed(2)} units`);
+      $("inflowValue").textContent = `${world.osmosis.toFixed(1)}\u00d7`;
+    }
+    $("cellStats").innerHTML = html;
   }
 
   function updateDetail() {
     const c = selected;
     const inactive = !c || c.dead;
+    if ($("cellLab")) {
+      $("cellLab").hidden = $("cellTools").hidden = inactive;
+      if (!inactive && panel.classList.contains("microscope")) cellScope(c);
+    }
     $("pairView").hidden = inactive || !Encounters.focus(c);
     if ($("expose")) $("expose").disabled = inactive;
     $("lastContact").hidden = !c?.encounter;
@@ -468,8 +541,8 @@
     const flow = Math.hypot(w.u[i], w.v[i]);
     const re = (Math.abs(c.swim) || flow) * (2 * c.r) * 1e-6 / 1.024 ** (21 - world.waterTemperature);
     const physiology = c.plant || c.s.animal || c.s.bacterium ? "" : `<h3>Cell physiology</h3>` +
-      row("Age", Math.floor(c.age) + " s") + row("Respiration", `${(100 * c.respiration).toFixed(2)} units/s`) +
-      row("Food absorbed", `${(100 * c.assimilation).toFixed(2)} units/s`) +
+      row("Age", Math.floor(c.age) + " s") + row("Respiration", `${c.respiration.toFixed(4)} C/s`) +
+      row("Food absorbed", `${c.assimilation.toFixed(4)} C/s`) +
       (c.s.photo ? row("Photosynthesis index", pct(c.production)) : "") +
       (c.symbionts ? row("Algal partners", pct(c.symbionts)) : "") +
       (c.vacuoles ? row("Vacuole pulses", c.pulses) : "") +
@@ -495,6 +568,11 @@
   function encounters(preset) {
     if (Encounters.samples.includes(preset)) sampleIndex = Encounters.samples.indexOf(preset);
     open("Encounters", "encounters", `
+      <h3>Microscope experiments</h3>
+      <button id="openCell" class="pairLink"><span>Inside Paramecium<small>Watch ATP, digestion and water pumps</small></span>${icon("chev")}</button>
+      <div class="split labButtons" id="bellTrials">${Encounters.samples.filter(s => s.currents).map(s =>
+        `<button>${s.title}</button>`).join("")}</div>
+      <small>Choose a Vorticella pair to compare their feeding currents.</small>
       <h3>Introduce a group</h3>
       <div class="trial">
         <select id="scenario" aria-label="Encounter to introduce">${Encounters.samples.map((s, i) =>
@@ -521,6 +599,17 @@
         </select>
       </div><div id="contacts"></div>`);
     $("scenario").value = String(sampleIndex);
+    $("openCell").onclick = () => {
+      const c = find(Pond.types.Paramecium);
+      if (!c) return toast("No Paramecium here. Introduce one with Add life.");
+      detail(c, c.s, true, encounters);
+      $("lensButton").click();
+    };
+    for (const btn of $("bellTrials").children) btn.onclick = () => {
+      $("scenario").value = Encounters.samples.findIndex(s => s.title === btn.textContent);
+      $("scenario").onchange();
+      $("startTrial").scrollIntoView({block: "nearest"});
+    };
     $("scenario").onchange = () => {
       sampleIndex = Number($("scenario").value);
       const s = Encounters.samples[sampleIndex];
@@ -614,6 +703,7 @@
 
   function watch(group, sample) {
     watched = group;
+    const pumps = group.length === 2 && group.every(c => c.intake);
     open(sample?.title || "Live encounter", "watch", `
       <div id="stage">
         <canvas id="lens" width="990" height="696" aria-label="Shared microscope for this group"></canvas>
@@ -623,7 +713,8 @@
           <button id="pulse">${icon("stir")}Stir</button>
         </div>
         <small>${sample?.note || "Numbered rings follow these individuals. A dashed line shows a target; a solid line shows a grip."}
-          ${group.some(c => c.s.grazer || c.s.name === "Vorticella") ? "Dotted rings mark recent feeding sites or abandoned stalks." : ""}
+          ${pumps ? "Arrows follow the water at each mouth. Negative inflow means water is moving away." :
+            group.some(c => c.s.grazer || c.s.name === "Vorticella") ? "Dotted rings mark recent feeding sites or abandoned stalks." : ""}
           ${group.some(c => c.s.inducible) ? "Amber shading shows local grazing cues." : ""}</small>
       </div>
       <div id="readings">
@@ -631,6 +722,14 @@
         <div id="members">${group.map((c, j) => `<button class="pairLink">
           <b style="background:${Optics.marks[j]}">${j + 1}</b>
           <span><strong>${c.s.name} #${c.id}</strong><small></small></span>${icon("chev")}</button>`).join("")}</div>
+        ${pumps ? `<h3>Live mouth flow</h3>
+          <div id="mouthFlow"></div>
+          <div class="split labButtons"><button id="recoil">Recoil #2</button><button id="feedPair">Feed both</button></div>
+          <div class="flowTest">
+            <div class="ends"><strong>Neighbor effect</strong><button id="comparePumps">Resample</button></div>
+            <div id="pumpTest"></div>
+            <small>Inflow at #1 with and without #2. Same positions and effort, no background current or other pumps. The live pond is unchanged.</small>
+          </div>` : ""}
         <div id="contactState"></div>
         <button class="wide" id="trialPlastic">${icon("drop")}Release plastic nearby</button>
         <button class="wide" id="watchWeb">${icon("net")}See feeding map</button>
@@ -640,6 +739,28 @@
     panel.classList.add("microscope");
     $("watchWeb").onclick = () => lab.web(group[0].s.name);
     const local = c => !c.dead && c.section === world.section;
+    if (pumps) {
+      const [a, b] = group;
+      $("comparePumps").onclick = () => {
+        const {time, alone, together} = world.comparePumps(a, b);
+        const delta = together - alone;
+        $("pumpTest").innerHTML = row("#1 alone", `${alone.toFixed(1)} &micro;m/s`) +
+          row("With #2", `${together.toFixed(1)} &micro;m/s`) +
+          row(`Change at ${time.toFixed(1)} s`, `${delta > 0 ? "+" : ""}${delta.toFixed(1)} &micro;m/s`);
+      };
+      if (group.every(c => local(c) && !c.dispersal)) $("comparePumps").click();
+      $("recoil").onclick = () => {
+        world.contract(b);
+        if (paused) toast("Advance a step or resume to see #2 contract.");
+        dirty = true;
+      };
+      $("feedPair").onclick = () => {
+        if (world.food.length + 48 > world.limits.food) return toast("Not enough space for two food pulses.");
+        invalidate();
+        for (const c of group) world.offer(c);
+        dirty = true;
+      };
+    }
     $("trialPlastic").onclick = () => lab.expose(group.find(c => local(c) && (c.s.corona || c.s.diet.includes("Bacteria"))) || group.find(local));
     for (const [j, btn] of [...$("members").children].entries()) {
       btn.onclick = () => detail(group[j], group[j].s, true, () => watch(group, sample));
@@ -675,6 +796,16 @@
     $("freeze").textContent = paused ? "Resume" : "Pause";
     $("pulse").disabled = watched.every(c => c.dead || c.section !== world.section);
     $("trialPlastic").disabled = $("pulse").disabled;
+    if ($("mouthFlow")) {
+      const active = c => !c.dead && c.section === world.section && !c.dispersal;
+      const b = watched[1];
+      $("recoil").disabled = !active(b) || b.recoil > 0 || b.ext <= 0.88;
+      $("comparePumps").disabled = $("feedPair").disabled = !watched.every(active);
+      $("mouthFlow").innerHTML = watched.map((c, j) => active(c) ?
+        row(`#${j + 1} &middot; ${c.meals} meals`, `${world.water.intakeAt(c, {}).inward.toFixed(1)} &micro;m/s`) +
+        meter(`Pump ${j + 1}`, c.ext > 0.85 ? c.motor : 0, Optics.marks[j]) :
+        row(`#${j + 1}`, "No longer attached")).join("");
+    }
     $("offspring").hidden = !world.individuals().some(c => c.parent && watched.some(p => p.id === c.parent));
     let readings = "";
     for (const [j, c] of watched.entries()) {
@@ -731,6 +862,7 @@
       ["light", "Sunlight", 0, 1.25, 0.05],
       ["photoperiod", "Daylight per cycle", 0, 24, 1],
       ["richness", "Nutrient supply", 0, 1.6, 0.05],
+      ["osmosis", "Osmotic water influx", 0, 2.5, 0.1],
       ["temperature", "Temperature", 8, 31, 1],
       ["q10", "Metabolic Q10", 1, 3, 0.1]
     ];
@@ -835,7 +967,7 @@
     $("restore").onclick = () => {
       invalidate();
       Object.assign(world.basin, {drift: 0.52, rain: true});
-      Object.assign(world, {current: 1, aeration: 1, light: 1, richness: 1, temperature: 21, q10: 2,
+      Object.assign(world, {current: 1, aeration: 1, light: 1, richness: 1, osmosis: 1, temperature: 21, q10: 2,
         photoperiod: 14, closed: false, cycle: false, seasonal: false, yearSeconds: 240, immigration: true});
       world.climate.force(world, 0);
       settings();
@@ -966,7 +1098,8 @@
       <p>Try Ciliate conjugation, Diatom parasite or Colony nursery in Encounters. Environment &gt; Seasons &amp; pond states shows changing algal biomass and lets you compare two sediment histories.</p>
       <p>Open Encounters (I) to watch a hunt or introduce a group. Stir can interrupt a grip. Pause and use +0.1 s to follow a strike. Use Environment &gt; Grazer cues to see the signal left by algal grazing.</p>
       <p>Drag in Inspect mode to pan. Scroll or pinch to zoom in on a cell. Select a cell or plant to see its biology. Use Follow to move with a swimmer.</p>
-      <p>Stir beside a Vorticella to make its stalk coil. Switch to the Flow layer in Environment and drop food above its mouth. Watch the bacteria move in the feeding current.</p>
+      <p>Press I and choose Side by side or Staggered bells. Introduce the pair, compare flows and make the second Vorticella recoil. Select either bell to inspect it.</p>
+      <p>Choose Inside Paramecium to follow ATP and mitochondrial potential. Pause respiration or increase water influx to see how the contractile vacuoles respond.</p>
       <p>Choose Microscope on a cell to see its own organelles and food vacuoles. Offer food adds real prey that can escape. Use the activity log to watch the populations change over time.</p>
       <h3>The model</h3>
       <p>This ${Pond.W / 1000} mm wide freshwater cross-section uses approximate sizes, enlarged cell details and accelerated life cycles. The units and Reynolds numbers illustrate scale, not measurements of particular species.</p>

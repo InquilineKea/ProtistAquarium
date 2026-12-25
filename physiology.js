@@ -14,6 +14,9 @@ const CellLife = (() => {
     c.oxygen = 0.8;
     c.oxygenDebt = 0;
     c.production = c.respiration = c.assimilation = 0;
+    c.mito = s.rotifer ? null : {potential: 0.76, synthesis: 0, restrictedUntil: 0};
+    c.waterLoad = 0;
+    c.intake = s.anchor && !s.suctor ? {inward: 0, across: 0, load: 0, delivery: 1} : null;
     c.swim = 0;
     c.motor = 1;
     c.beat = phase;
@@ -35,7 +38,10 @@ const CellLife = (() => {
       c.lag = lag;
       c.bands = Float64Array.from({length: count}, (_, k) => phase + lag * k);
       c.nextBands = new Float64Array(count);
-      c.vacuoles = [phase / TAU, (phase / TAU + 0.48) % 1];
+    }
+    if (c.ciliated || s.lobose || s.name === "Amoeba") {
+      c.vacuoles = [phase / TAU];
+      if (s.name === "Paramecium" || s.name === "P. bursaria") c.vacuoles.push((phase / TAU + 0.48) % 1);
       c.pulses = 0;
     }
     if (s.name === "Amoeba" || s.lobose) {
@@ -50,7 +56,8 @@ const CellLife = (() => {
     const size = big ? min(1, prey.r / c.r) : 0;
     c.mealBags.push({
       name: prey.s.name, color: prey.s.color || "#ffe697", progress: 0,
-      duration: big ? 5 + 8 * size : 3.9, yieldC, remaining: yieldC, big
+      duration: big ? 5 + 8 * size : 3.9, yieldC, remaining: yieldC, big,
+      ph: 7.1, fused: false
     });
     // Mouth recovery is separate from intracellular digestion.
     c.gut = big ? 1.8 + 5.8 * size : c.s.grazer ? 0.43 : 0.74;
@@ -61,8 +68,22 @@ const CellLife = (() => {
     for (let k = c.mealBags.length - 1; k >= 0; k--) {
       const bag = c.mealBags[k];
       const before = bag.progress;
-      bag.progress = min(1, before + dt * rate * (0.35 + 0.79 * c.atp) / (bag.duration * (1 + 6 * c.plasticArea / (c.r * c.r))));
-      // Acidification precedes absorption. Leave an indigestible fraction.
+      const step = dt * rate / (bag.duration * (1 + 6 * c.plasticArea / (c.r * c.r)));
+      if (!c.mito) {
+        // Rotifers retain a gut transit time, not a protist phagosome.
+        bag.progress = min(1, before + step * (0.35 + 0.79 * c.atp));
+      } else if (!bag.fused) {
+        const pumping = fraction(c.atp / 0.52);
+        const drop = min(bag.ph - 4.8, 10 * step * pumping);
+        c.atp = max(0, c.atp - 0.006 * drop);
+        bag.ph = min(7.1, bag.ph - drop + 1.2 * step * (1 - pumping));
+        bag.fused = bag.ph <= 5.4;
+        bag.progress = bag.fused ? 0.18 : 0.18 * (7.1 - bag.ph) / 1.7;
+      } else {
+        bag.progress = min(1, before + step * fraction(c.atp / 0.48));
+        bag.ph += (6.9 - bag.ph) * min(1, 2.8 * step);
+      }
+      // Only the fraction processed since the last tick leaves this bag.
       const absorbed = max(0, bag.progress - max(0.18, before)) / 0.82;
       const flux = 0.84 * bag.yieldC * absorbed;
       assimilated += flux;
@@ -74,6 +95,25 @@ const CellLife = (() => {
     }
     c.assimilation = assimilated / dt;
     return assimilated;
+  }
+
+  // Respiratory work first charges a finite gradient. ATP synthase can
+  // draw on that gradient briefly after oxygen or substrate runs out.
+  function respire(c, dt, rate, available, demand) {
+    const m = c.mito;
+    if (!m) {
+      c.atp = fraction(c.atp + 24 * (available - demand));
+      return available;
+    }
+    const capacity = 0.20;
+    const burn = min(available * min(1, 5 * (1 - m.potential)), capacity * (1 - m.potential) / 24);
+    const charged = m.potential * capacity + 24 * burn;
+    const leak = min(charged, dt * rate * 0.004 * m.potential);
+    const made = min(charged - leak, dt * rate * 0.5 * m.potential * (1.24 - c.atp), 1 - c.atp + 24 * demand);
+    m.synthesis = made / dt;
+    m.potential = fraction((charged - leak - made) / capacity);
+    c.atp = fraction(c.atp + made - 24 * demand);
+    return burn;
   }
 
   function beat(c, dt, rate, power) {
@@ -122,7 +162,8 @@ const CellLife = (() => {
     const uptake = s.uptake ? min(w.carbon[i], dt * (s.osmotroph ? 0.024 : 0.012 * max(0, 1 - light)) *
       w.carbon[i] / (0.14 + w.carbon[i])) : 0;
     const food = digest(c, dt, rate, w, i);
-    const work = s.speed ? min(2, Math.abs(c.swim) / s.speed) : s.anchor ? c.ext : 0;
+    const work = s.speed ? min(2, Math.abs(c.swim) / s.speed) : c.intake ?
+      c.ext * min(1, c.motor) * (1 + 0.75 * c.intake.load) : 0;
     const demand = dt * rate * (0.0033 + 0.0018 * work + 0.00045 * c.mealBags.length +
       (c.division || c.mate ? 0.002 : 0) + (c.pursuit ? 0.002 : 0) + (c.held ? 0.0025 : 0) +
       0.0008 * c.symbionts + 0.0006 * max(0, c.vigilance - 1));
@@ -130,9 +171,10 @@ const CellLife = (() => {
     if (c.contactStress) c.contactStress *= Math.exp(-dt / 9);
     const stress = 1 / (1 + 12 * w.nh3[i] + 8 * w.sulfide[i] + 7 * w.pollutant[i] + 2 * c.contactStress);
     const capacityATP = dt * 0.0113 * rate * aerobic * stress * (1.45 - 1.05 * c.atp);
-    const burned = min(max(0, c.energy), capacityATP, w.o[i] / 1.32);
+    const substrate = min(max(0, c.energy), w.o[i] / 1.32);
+    const available = c.mito && c.age < c.mito.restrictedUntil ? 0 : min(substrate, capacityATP);
+    const burned = respire(c, dt, rate, available, demand);
     c.respiration = burned / dt;
-    c.atp = fraction(c.atp + 24 * (burned - demand));
     c.oxygenDebt = max(0, c.oxygenDebt + dt * (c.atp < 0.055 ? 1 : -1.5));
     const stores = c.energy + sugar + uptake + food - burned;
     c.energy = min(1.24, stores);
@@ -142,19 +184,27 @@ const CellLife = (() => {
 
   }
 
-  function actuate(c, dt, rate) {
+  function actuate(c, dt, rate, osmosis = 1) {
     if (c.vacuoles) {
-      for (let j = 0; j < c.vacuoles.length; j++) {
-        c.vacuoles[j] = min(1, c.vacuoles[j] + dt * rate * (0.42 + 0.045 * j));
-        if (c.vacuoles[j] >= 1 && c.atp >= 0.008) {
+      // Passive entry continues during ATP shortage. Each complex collects
+      // water from the same cytosol and discharges only when full.
+      const count = c.vacuoles.length;
+      c.waterLoad += dt * 0.44 * max(0, osmosis - 0.55 * c.waterLoad);
+      const flow = min(c.waterLoad, dt * rate * 0.79 * fraction(c.atp / 0.38));
+      for (let j = 0; j < count; j++) {
+        const collected = min(1 - c.vacuoles[j], flow, c.atp / 0.009);
+        c.vacuoles[j] += collected;
+        c.waterLoad = max(0, c.waterLoad - collected / count);
+        c.atp = max(0, c.atp - 0.009 * collected);
+        if (c.vacuoles[j] >= 1 && c.atp >= 0.005) {
           c.pulses++;
           c.vacuoles[j] = 0;
-          c.atp -= 0.008;
+          c.atp -= 0.005;
         }
       }
     }
     const power = fraction(c.atp / 0.53) * (c.dispersal ? 1 : c.ext) * (1 - c.division * 0.6) /
-      (1 + 4 * c.plasticArea / (c.r * c.r) + 0.7 * c.contactStress);
+      (1 + 4 * c.plasticArea / (c.r * c.r) + 0.7 * c.contactStress + 0.65 * c.waterLoad + 0.32 * (c.intake?.load || 0));
     beat(c, dt, rate, power);
   }
 

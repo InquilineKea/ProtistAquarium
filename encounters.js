@@ -34,6 +34,10 @@ const Encounters = (() => {
       note: "A well-fed mother senses the hunter in the water. Keep her alive to see how much protection her daughter develops. Stir to break a grip."},
     {title: "Plastic food chain", actor: "Brachionus", target: "Asplanchna", gap: 188, plasticTrial: true,
       note: "Releases 45 pieces near a filtering rotifer. The hunter begins with its crown withdrawn. Will plastic move with the prey, or stay in the water?"},
+    {title: "Side by side", actor: "Vorticella", target: "Vorticella", gap: 116, currents: true, rise: 0,
+      note: "Two mouths at the same height can compete for inflow. Compare the first bell alone and with its neighbor, then make the neighbor recoil."},
+    {title: "Staggered bells", actor: "Vorticella", target: "Vorticella", gap: 58, currents: true, rise: 136,
+      note: "The second bell sits higher. Its downstream flow can strengthen the first bell's intake. Compare the pumps, then try adding food."},
     {title: "Patch revisits", actor: "Tetrahymena", target: "Colpidium", gap: 95, patchTrial: true,
       note: "Two grazers share a small bacterial patch. After a meal, stir to displace them. Can either return and feed again before the patch is exhausted?"},
     {title: "A better stalk site", actor: "Vorticella", target: "Vorticella", gap: 265, stalkTrial: true,
@@ -58,22 +62,32 @@ const Encounters = (() => {
   function site(world, sample, x, y) {
     const w = world.water;
     const half = sample.predator ? 240 : sample.rival ? sample.gap : sample.gap / 2;
-    const attached = sample.actor === "Tokophrya" || sample.stalkTrial;
+    const attached = sample.actor === "Tokophrya" || sample.stalkTrial || sample.currents;
     const hunter = sample.target === "Asplanchna" && rotifers.kinds.find(s => s.jaws);
     let best = -Infinity, point;
     const nearby = world.individuals();
-    const reach = hunter ? 6 : 3;
-    for (let j = -reach; j <= (attached ? -reach : reach); j++) for (let k = -reach; k <= reach; k++) {
-      const cx = min(w.nx * w.dx - 330, max(330, x + 120 * k));
+    const reach = sample.currents ? 12 : hunter ? 6 : 3;
+    const first = sample.currents ? 0 : -reach;
+    for (let j = first; j <= (sample.currents ? 2 : attached ? first : reach); j++) for (let k = -reach; k <= reach; k++) {
+      const cx = min(w.nx * w.dx - 330, max(330, x + (sample.currents ? 50 : 120) * k));
       const bed = offset => w.surfaceDepth(Math.floor((cx + offset) / w.dx)) * w.dx;
-      const cy = attached ? bed(-half) - 128 :
+      const cy = sample.currents ? min(bed(-half), bed(half)) - 108 - j * 45 : attached ? bed(-half) - 128 :
         min(max(210, y + j * 110), min(bed(-half), bed(0), bed(half)) - 190);
       let clearance = 250, competition = 0;
       for (const c of nearby) {
+        if (sample.currents) {
+          // The two bells need space at their mouths, not an empty corridor
+          // between stalks. Don't trigger an immediate recoil on placement.
+          const d = min(hypot(c.x - cx + half, c.y - cy), hypot(c.x - cx - half, c.y - cy + sample.rise));
+          if (!c.s.anchor && c.r > 25 && d < 58 + c.r) competition++;
+          clearance = min(clearance, d - c.r);
+          continue;
+        }
         if (hunter && hunter.diet.includes(c.s.name) && hypot(c.x - cx - half, c.y - cy) < 240) competition++;
-        if (c.dead || abs(c.y - cy) > clearance + c.r) continue;
+        const dy = abs(c.y - cy);
+        if (c.dead || dy > clearance + c.r) continue;
         const dx = max(0, abs(c.x - cx) - half);
-        clearance = min(clearance, hypot(dx, c.y - cy) - c.r);
+        clearance = min(clearance, hypot(dx, dy) - c.r);
       }
       let patches = 0;
       if (sample.conjugation || sample.stalkTrial) {
@@ -140,8 +154,10 @@ const Encounters = (() => {
       if ((sample.patchTrial || sample.stalkTrial) && world.food.length + 32 > world.limits.food) return null;
       if (world.cells.length + names.length - animals > world.limits.cells || world.rotifers.length + animals > rotifers.limit) return null;
       const a = world.add(actor, x - (sample.rival ? gap : gap / 2), y, 1, 0);
-      const px = sample.stalkTrial ? x + gap / 2 : a.x + gap * cos(a.a), py = sample.stalkTrial ? y : a.y + gap * sin(a.a);
-      const b = world.add(target, px, py, 1, a.a + Math.PI);
+      const onBed = sample.stalkTrial || sample.currents;
+      const px = onBed ? x + gap / 2 : a.x + gap * cos(a.a);
+      const py = onBed ? y - (sample.rise || 0) : a.y + gap * sin(a.a);
+      const b = world.add(target, px, py, 1, sample.currents ? 0 : a.a + Math.PI);
       if (sample.conjugation) {
         a.readyAt = b.readyAt = 0;
         b.matingType = a.matingType % a.s.matingTypes + 1;
