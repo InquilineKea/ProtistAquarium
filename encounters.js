@@ -4,7 +4,7 @@
 // references to old meals or dead animals.
 const Encounters = (() => {
   const rotifers = typeof module === "undefined" ? Rotifers : require("./rotifers.js");
-  const pollution = typeof module === "undefined" ? Pollution : require("./pollution.js");
+  const behavior = typeof module === "undefined" ? Strategies : require("./strategies.js");
   const {abs, atan2, cos, hypot, max, min, sin} = Math;
   const distance = (a, b) => hypot(a.x - b.x, a.y - b.y);
   const samples = [
@@ -33,7 +33,13 @@ const Encounters = (() => {
     {title: "Maternal defense", actor: "Brachionus", target: "Asplanchna", gap: 172, maternal: true,
       note: "A well-fed mother senses the hunter in the water. Keep her alive to see how much protection her daughter develops. Stir to break a grip."},
     {title: "Plastic food chain", actor: "Brachionus", target: "Asplanchna", gap: 188, plasticTrial: true,
-      note: "Releases 45 pieces near a filtering rotifer. The hunter begins with its crown withdrawn. Will plastic move with the prey, or stay in the water?"}
+      note: "Releases 45 pieces near a filtering rotifer. The hunter begins with its crown withdrawn. Will plastic move with the prey, or stay in the water?"},
+    {title: "Patch revisits", actor: "Tetrahymena", target: "Colpidium", gap: 95, patchTrial: true,
+      note: "Two grazers share a small bacterial patch. After a meal, stir to displace them. Can either return and feed again before the patch is exhausted?"},
+    {title: "A better stalk site", actor: "Vorticella", target: "Vorticella", gap: 265, stalkTrial: true,
+      note: "Two low-reserve bells, with food added only beside the second. After sustained scarcity a bell can leave its stalk and seek a new site. Other food may drift in."},
+    {title: "A change of prey", actor: "Bursaria", target: "Paramecium", gap: 82, alternative: "Tetrahymena",
+      note: "Bursaria meets defended Paramecium and a smaller Tetrahymena. After a failed strike it favors a different prey type for a short time. Watch which meal succeeds."}
   ];
 
   function focus(c) {
@@ -52,7 +58,7 @@ const Encounters = (() => {
   function site(world, sample, x, y) {
     const w = world.water;
     const half = sample.predator ? 240 : sample.rival ? sample.gap : sample.gap / 2;
-    const attached = sample.actor === "Tokophrya";
+    const attached = sample.actor === "Tokophrya" || sample.stalkTrial;
     const hunter = sample.target === "Asplanchna" && rotifers.kinds.find(s => s.jaws);
     let best = -Infinity, point;
     const nearby = world.individuals();
@@ -70,12 +76,13 @@ const Encounters = (() => {
         clearance = min(clearance, hypot(dx, c.y - cy) - c.r);
       }
       let patches = 0;
-      if (sample.conjugation) {
+      if (sample.conjugation || sample.stalkTrial) {
         for (const p of world.food) {
-          if (p.s.bacterium && hypot(max(0, abs(p.x - cx) - half), p.y - cy) < 125) patches++;
+          const dx = sample.stalkTrial ? p.x - (cx - half) : max(0, abs(p.x - cx) - half);
+          if (p.s.bacterium && hypot(dx, p.y - cy) < 125) patches++;
         }
       }
-      const score = clearance - 0.12 * hypot(cx - x, cy - y) - 80 * max(0, patches - 2) - 75 * competition;
+      const score = clearance - 0.12 * hypot(cx - x, cy - y) - 80 * max(0, patches - (sample.stalkTrial ? 0 : 2)) - 75 * competition;
       if (score > best) { best = score; point = {x: cx, y: cy}; }
     }
     return point;
@@ -105,7 +112,8 @@ const Encounters = (() => {
       this.world = world;
       this.history = [];
       this.totals = {captures: 0, escapes: 0, contests: 0, defenses: 0, partners: 0, refuges: 0,
-        infections: 0, exchanges: 0, broods: 0, dispersal: 0, hatches: 0};
+        infections: 0, exchanges: 0, broods: 0, dispersal: 0, hatches: 0,
+        departures: 0, settlements: 0, revisits: 0, switches: 0};
     }
 
     note(kind, a, b, verb, detail) {
@@ -125,12 +133,14 @@ const Encounters = (() => {
       const names = [actor, target];
       if (sample.rival) names.push(actor);
       if (sample.neighbor) names.push(target);
+      if (sample.alternative) names.push(sample.alternative);
       if (sample.predator) names.push(sample.predator);
       const animals = names.filter(n => rotifers.kinds.some(s => s.name === n)).length;
-      if (sample.plasticTrial && world.pollution.particles.length + 45 > pollution.limit) return null;
+      if (sample.plasticTrial && world.pollution.particles.length + 45 > world.pollution.limit) return null;
+      if ((sample.patchTrial || sample.stalkTrial) && world.food.length + 32 > world.limits.food) return null;
       if (world.cells.length + names.length - animals > world.limits.cells || world.rotifers.length + animals > rotifers.limit) return null;
       const a = world.add(actor, x - (sample.rival ? gap : gap / 2), y, 1, 0);
-      const px = a.x + gap * cos(a.a), py = a.y + gap * sin(a.a);
+      const px = sample.stalkTrial ? x + gap / 2 : a.x + gap * cos(a.a), py = sample.stalkTrial ? y : a.y + gap * sin(a.a);
       const b = world.add(target, px, py, 1, a.a + Math.PI);
       if (sample.conjugation) {
         a.readyAt = b.readyAt = 0;
@@ -143,6 +153,15 @@ const Encounters = (() => {
         a.division = 0.001;
       }
       const group = [a, b];
+      if (sample.patchTrial || sample.stalkTrial) {
+        if (sample.stalkTrial) for (const c of group) world.provision(c, 0.45);
+        for (let j = 0; j < 32; j++) {
+          const c = sample.stalkTrial || j % 2 ? b : a;
+          world.particle(c.x + 0.45 * c.r * cos(c.a) + 64 * (world.rand() - 0.5),
+            c.y + 0.45 * c.r * sin(c.a) + 64 * (world.rand() - 0.5));
+        }
+      }
+      if (sample.alternative) group.push(world.add(sample.alternative, a.x - 110, py + 39));
       if (sample.predator) group.push(world.add(sample.predator, a.x - 215, a.y, 1, 0));
       if (sample.plasticTrial) {
         b.withdraw = 5;
@@ -185,6 +204,7 @@ const Encounters = (() => {
     release(c, reason) {
       const p = c.held || c.pursuit || (c.wrap > 0 && c.chase?.id ? c.chase : null);
       if (p && !p.dead) {
+        behavior.miss(c, p);
         this.note("escapes", p, c, "escaped", reason);
         if (p.s.speed) p.a = atan2(p.y - c.y, p.x - c.x);
         this.world.ripple(p.x, p.y, "#79e4ff", p.r + 42);
@@ -251,6 +271,7 @@ const Encounters = (() => {
       p.atp -= 0.14;
       p.firedAt = p.age;
       c.repelUntil = c.age + 1.25;
+      behavior.miss(c, p);
       c.a = atan2(c.y - p.y, c.x - p.x);
       this.disengage(c, 4);
       this.note("defenses", p, c, "repelled", "A trichocyst discharge bought time to escape. Recharging costs ATP.");
@@ -297,6 +318,7 @@ const Encounters = (() => {
 
     reject(c, p) {
       if (!p.s.inducible || p.armor < 0.38 || p.r * (1 + 1.7 * p.armor) < c.r * 0.55) return false;
+      behavior.miss(c, p);
       this.disengage(c, 5);
       c.gut = 0.8;
       c.lastMeal = null;

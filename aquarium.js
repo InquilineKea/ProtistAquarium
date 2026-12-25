@@ -4,7 +4,10 @@
   const $ = id => document.getElementById(id);
   const canvas = $("pond"), panel = $("panel"), content = $("content");
   const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
-  const world = new Pond.World(), view = new Habitat(canvas);
+  const requested = Number(new URLSearchParams(location.search).get("sections"));
+  const volume = new PondVolume.Volume(PondVolume.modes.includes(requested) ? requested : 1);
+  const view = new Habitat(canvas);
+  let world = volume.layers[0];
   const {clamp, ground, species, additions, flora, microbes, bear, rotifers, STEP} = Pond;
   const mobile = () => window.innerWidth < 690;
   const featured = ["Tokophrya", "Asterionella", "Vampyrella", "Loxodes", "Epistylis", "Chaos"].map(name => Pond.types[name]);
@@ -26,7 +29,7 @@
   function engineChanged() {
     dirty = true;
     if (engine.gpu && !view.particles) {
-      const layer = view.particles = new ParticleGPU(view);
+      const layer = view.particles = new ParticleGPU(view, world.limits.food);
       layer.start().catch(() => layer.stop()).finally(() => { dirty = true; });
     } else if (!engine.gpu && view.particles) {
       view.particles.stop();
@@ -44,11 +47,12 @@
       row("Water updates", `${engine.completed} offloaded / ${engine.localSteps} local`) +
       (engine.gpu ? row("GPU tracer updates", engine.gpuTransport) : "") +
       (engine.completed ? row("Last water round trip", `${engine.elapsed.toFixed(1)} ms`) : "");
-    $("engineNote").textContent = waiting ? "The pond keeps running while the water engine starts." :
+    $("engineNote").textContent = (volume.size > 1 ? "Water engine: Z1 only. Other sections use the CPU reference. " : "") +
+      (waiting ? "The pond keeps running while the water engine starts." :
       engine.gpu ? "GPU: flow, light, pH and four tracers. CPU: living cells and conserved material. Strong currents use CPU tracer substeps." :
       engine.reason ? "Acceleration unavailable. The pond continues on CPU." :
       engine.worker ? "The worker handles water and chemistry. Cells and interactions stay on the main thread." :
-      "All calculations run locally on the main thread. The browser may still accelerate Canvas 2D.";
+      "All calculations run locally on the main thread. The browser may still accelerate Canvas 2D.");
   }
 
   function toast(message) {
@@ -76,7 +80,8 @@
 
   function open(title, name, html, back) {
     panel.classList.remove("microscope");
-    panel.classList.toggle("lab", name === "web" || name === "waterLab" || name === "atlas");
+    panel.classList.toggle("lab", ["web", "waterLab", "atlas", "depth"].includes(name));
+    $("depth").setAttribute("aria-expanded", String(name === "depth"));
     $("atlas").setAttribute("aria-expanded", String(name === "atlas"));
     page = name;
     if (page !== "watch") watched = null;
@@ -100,6 +105,7 @@
   function close() {
     panel.hidden = true;
     $("atlas").setAttribute("aria-expanded", "false");
+    $("depth").setAttribute("aria-expanded", "false");
     panel.classList.remove("microscope");
     selected = page = watched = null;
     following = false;
@@ -222,6 +228,10 @@
   }
 
   function detail(c, s, locate = false, back = () => guide()) {
+    if (c && c.section != null && c.section !== world.section) {
+      chooseSection(c.section);
+      back = depth.show;
+    }
     setMode("inspect");
     selected = c;
     const eats = s.diet?.map(name => name === "Bacteria" ? "bacteria" : name) || [];
@@ -341,6 +351,18 @@
   function lifeReadings(c, group = false) {
     const tag = group ? ` #${c.id}` : "";
     let html = "";
+    if (c.patch && c.age < c.patch.until) {
+      html += row("Patch memory" + tag, `${(c.patch.until - c.age).toFixed(1)} s`) +
+        row("Last meal site", `${Math.round(Math.hypot(c.x - c.patch.x, c.y - c.patch.y))} &micro;m away`);
+    }
+    if (c.revisits) html += row("Fed on return" + tag, c.revisits);
+    if (c.failedDiet && c.age < c.cautionUntil && c.energy > 0.25) {
+      html += row("Avoiding" + tag, `${c.failedDiet.name} / ${(c.cautionUntil - c.age).toFixed(1)} s`);
+    }
+    if (c.s.name === "Vorticella") {
+      if (c.departure) html += row("From old stalk" + tag, `${Math.round(Math.hypot(c.x - c.departure.x, c.y - c.departure.y))} &micro;m`);
+      else if (!c.dispersal) html += row("Poor feeding" + tag, `${c.poorSite.toFixed(1)} s`);
+    }
     if (c.plastic) {
       html += row("Plastic inside" + tag, `${c.plastic} ${c.plastic === 1 ? "piece" : "pieces"}`);
       if (!group) {
@@ -471,7 +493,7 @@
   }
 
   function encounters(preset) {
-    if (preset?.plasticTrial) sampleIndex = Encounters.samples.indexOf(preset);
+    if (Encounters.samples.includes(preset)) sampleIndex = Encounters.samples.indexOf(preset);
     open("Encounters", "encounters", `
       <h3>Introduce a group</h3>
       <div class="trial">
@@ -481,6 +503,8 @@
         <button id="startTrial" class="primary wide">${icon("plus")}Introduce &amp; watch</button>
       </div>
       <small>Adds real organisms to this pond. Outcomes depend on nearby life and conditions.</small>
+      <h3>Decisions in progress</h3>
+      <div id="strategies"></div>
       <h3>Watch in the pond &middot; <span id="activeCount"></span></h3>
       <div id="activePairs"></div>
       <h3>Since startup</h3><div id="outcomes"></div>
@@ -492,6 +516,8 @@
           <option value="partners">Partners</option><option value="exchanges">Conjugation</option>
           <option value="infections">Parasitism</option><option value="broods">Daughters</option>
           <option value="dispersal">Dispersal</option><option value="hatches">Rotifer births</option>
+          <option value="departures">Stalk departures</option><option value="settlements">Settlement</option>
+          <option value="revisits">Patch revisits</option><option value="switches">Prey switches</option>
         </select>
       </div><div id="contacts"></div>`);
     $("scenario").value = String(sampleIndex);
@@ -511,7 +537,7 @@
       const sample = Encounters.samples[sampleIndex];
       const {x, y} = Encounters.site(world, sample, view.cx, view.cy);
       const group = world.contacts.introduce(sample, x, y);
-      if (!group) { toast(`Not enough room. Limits: ${world.limits.cells} protists, ${rotifers.limit} rotifers, ${Pollution.limit} plastic pieces.`); return; }
+      if (!group) { toast("Not enough room for all participants, food or plastic in this section."); return; }
       watch(group, sample);
     };
     $("eventFilter").onchange = refreshEncounters;
@@ -520,6 +546,32 @@
 
   function refreshEncounters() {
     const {history, totals} = world.contacts;
+    const decisions = $("strategies");
+    if (!decisions.matches(":hover, :focus-within") || !decisions.children.length) {
+      const subjects = [
+        world.cells.find(c => c.activity === "Returning to feeding patch") ||
+          world.cells.find(c => c.activity === "Searching around last meal"),
+        world.cells.find(c => c.departure) ||
+          world.cells.find(c => c.s.name === "Vorticella" && c.energy < 0.51 && c.poorSite > 4),
+        world.cells.find(c => c.failedDiet && c.age < c.cautionUntil && c.energy > 0.25)
+      ];
+      decisions.replaceChildren();
+      for (const c of subjects.filter(Boolean)) {
+        const el = document.createElement("button");
+        const note = c.failedDiet && c.age < c.cautionUntil ? `After a failed strike on ${c.failedDiet.name}` :
+          c.departure ? "Looking for a new stalk site" : c.s.anchor ? "Poor feeding, low reserves" : c.activity;
+        el.className = "pairLink";
+        el.innerHTML = `<span>${c.s.name} #${c.id}<small>${note}</small></span>${icon("chev")}`;
+        el.onclick = () => {
+          if (c.dead) { toast("That cell has died."); el.remove(); return; }
+          if (c.section !== world.section) return detail(c, c.s, true);
+          const other = Encounters.focus(c);
+          watch(other ? [c, other] : [c]);
+        };
+        decisions.append(el);
+      }
+      if (!decisions.children.length) decisions.innerHTML = "<small>Waiting for a patch search, a hungry bell or a hunter recovering from a failed strike.</small>";
+    }
     const list = $("activePairs");
     const rank = c => c.mate || c.carrier ? 2 : c.held ? 1 : 0;
     const pairs = world.individuals().filter(c => c.carrier || (c.mate && c.id < c.mate.id) || c.held || c.pursuit || c.caught || (c.wrap > 0 && c.chase?.id))
@@ -552,7 +604,8 @@
     }
     $("outcomes").innerHTML = [["captures", "Captures"], ["escapes", "Escapes"], ["contests", "Contests"],
       ["defenses", "Defenses"], ["refuges", "Shelter"], ["partners", "Partners"],
-      ["infections", "Infections"], ["exchanges", "Exchanges"], ["broods", "Daughters"]].map(([k, title]) =>
+      ["infections", "Infections"], ["exchanges", "Exchanges"], ["broods", "Daughters"],
+      ["revisits", "Fed on return"], ["switches", "Prey switches"], ["departures", "Left stalk"]].map(([k, title]) =>
       `<div><b>${totals[k]}</b><small>${title}</small></div>`).join("");
     const kind = $("eventFilter").value;
     $("contacts").innerHTML = history.filter(e => !kind || e.kind === kind).slice(0, 10).map(eventText).join("") ||
@@ -570,6 +623,7 @@
           <button id="pulse">${icon("stir")}Stir</button>
         </div>
         <small>${sample?.note || "Numbered rings follow these individuals. A dashed line shows a target; a solid line shows a grip."}
+          ${group.some(c => c.s.grazer || c.s.name === "Vorticella") ? "Dotted rings mark recent feeding sites or abandoned stalks." : ""}
           ${group.some(c => c.s.inducible) ? "Amber shading shows local grazing cues." : ""}</small>
       </div>
       <div id="readings">
@@ -585,7 +639,8 @@
       </div>`, encounters);
     panel.classList.add("microscope");
     $("watchWeb").onclick = () => lab.web(group[0].s.name);
-    $("trialPlastic").onclick = () => lab.expose(group.find(c => !c.dead && (c.s.corona || c.s.diet.includes("Bacteria"))) || group.find(c => !c.dead));
+    const local = c => !c.dead && c.section === world.section;
+    $("trialPlastic").onclick = () => lab.expose(group.find(c => local(c) && (c.s.corona || c.s.diet.includes("Bacteria"))) || group.find(local));
     for (const [j, btn] of [...$("members").children].entries()) {
       btn.onclick = () => detail(group[j], group[j].s, true, () => watch(group, sample));
     }
@@ -600,12 +655,13 @@
       if (!paused) pause();
       debt = 0;
       invalidate();
-      for (let i = 0; i < 3; i++) world.step();
+      const end = world.tick + 3;
+      while (volume.tick < end) volume.step();
       dirty = true;
       refreshWatch();
     };
     $("pulse").onclick = () => {
-      const target = group.find(c => c.held) || group.find(c => !c.dead);
+      const target = group.find(c => local(c) && c.held) || group.find(local);
       if (!target) return;
       invalidate();
       world.stir(target.x, target.y, 19, -9, true);
@@ -617,16 +673,17 @@
 
   function refreshWatch() {
     $("freeze").textContent = paused ? "Resume" : "Pause";
-    $("pulse").disabled = watched.every(c => c.dead);
+    $("pulse").disabled = watched.every(c => c.dead || c.section !== world.section);
     $("trialPlastic").disabled = $("pulse").disabled;
     $("offspring").hidden = !world.individuals().some(c => c.parent && watched.some(p => p.id === c.parent));
     let readings = "";
     for (const [j, c] of watched.entries()) {
       const button = $("members").children[j];
       button.disabled = !!c.dead;
-      button.querySelector("small").textContent = c.dead ? c.fate : c.activity;
-      if (c.dead) continue;
+      button.querySelector("small").textContent = c.dead ? c.fate : c.section !== world.section ? `Moved to Z${c.section + 1} / Follow` : c.activity;
+      if (c.dead || c.section !== world.section) continue;
       readings += lifeReadings(c, true);
+      if (c.s.name === "Vorticella") readings += meter(`Reserves #${c.id}`, c.energy / 1.24, "#bdf492");
       if (c.held) readings += meter("Capture", c.drain, "#ffcd82");
       if (c.wrap > 0) readings += meter("Engulfment", c.wrap, "#ffcd82");
       if (c.s.trichocysts) readings += meter("Trichocysts ready", c.defense, "#a8eaff");
@@ -681,6 +738,7 @@
       <div class="ends"><h3>Pond map &middot; ${Pond.W / 1000} mm</h3><button id="atlasLink">Explore habitats ${icon("chev")}</button></div>
       <canvas id="map" width="600" height="216" aria-label="Pond map. Click to move the viewing area, or use arrow keys to pan."></canvas>
       <small>Select a spot to move there.</small>
+      <button class="wide" id="depthLink">Depth lab &amp; larger aquariums ${icon("chev")}</button>
       <button class="wide" id="seasons">${icon("leaf")}Seasons &amp; pond states ${icon("chev")}</button>
       <div id="seasonStatus"></div>
       <button class="wide" id="qualityLink">${icon("drop")}Pollution lab ${icon("chev")}</button>
@@ -721,6 +779,7 @@
       <button id="restore" class="wide">Restore water settings</button>`);
     view.overview($("map"), world);
     $("atlasLink").onclick = () => atlas.show();
+    $("depthLink").onclick = depth.show;
     $("seasons").onclick = almanac;
     $("qualityLink").onclick = lab.quality;
     $("engineMode").onchange = () => {
@@ -902,6 +961,7 @@
   function help() {
     open("How to explore", "help", `
       <h3>Under the lens</h3>
+      <p>Press D for the Depth lab. Start a multi-section pond, pulse dye and follow a swimmer between sections. The full volume trades playback speed for scale.</p>
       <p>Press P to add a local runoff plume or microplastics. Try releasing plastic beside a Brachionus in the microscope. Press W to see actual meals, including plastic carried from prey to predators.</p>
       <p>Try Ciliate conjugation, Diatom parasite or Colony nursery in Encounters. Environment &gt; Seasons &amp; pond states shows changing algal biomass and lets you compare two sediment histories.</p>
       <p>Open Encounters (I) to watch a hunt or introduce a group. Stir can interrupt a grip. Pause and use +0.1 s to follow a strike. Use Environment &gt; Grazer cues to see the signal left by algal grazing.</p>
@@ -968,7 +1028,7 @@
 
   function pause() {
     paused = !paused;
-    sampleTime = performance.now(); sampleTick = world.tick;
+    sampleTime = performance.now(); sampleTick = volume.tick;
     $("playback").innerHTML = icon(paused ? "play" : "pause");
     $("playback").title = (paused ? "Resume" : "Pause") + " (Space)";
     $("playback").setAttribute("aria-label", paused ? "Resume" : "Pause");
@@ -1075,8 +1135,18 @@
     if (btn.dataset.mode === "add") { setMode("inspect"); guide(true); }
     else setMode(btn.dataset.mode);
   };
-  const lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters, invalidate});
-  const atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab, invalidate});
+  let lab, atlas;
+  function chooseSection(index) {
+    world = volume.layers[index];
+    lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters, invalidate});
+    atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab, invalidate});
+    if (volume.size > 1) $("sectionLabel").textContent = `Z${index + 1} / ${volume.size}`;
+    hover = null;
+    dirty = true;
+  }
+  chooseSection(0);
+  const depth = depthLab({volume, current: () => world, choose: chooseSection, $, open, close, detail, row, icon, clock, changeLayer, invalidate, encounters});
+  $("depth").onclick = () => toggle("depth", depth.show);
   $("atlas").onclick = () => toggle("atlas", () => atlas.show());
   $("web").onclick = () => toggle("web", () => lab.web());
   $("waterLab").onclick = () => toggle("waterLab", lab.quality);
@@ -1129,13 +1199,14 @@
   };
   window.onresize = () => { view.resize(); dirty = true; };
   window.onkeydown = e => {
+    if (volume.layers.length < volume.size) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
       close(); setMode("inspect"); $("speeds").hidden = true; $("speed").setAttribute("aria-expanded", "false"); return;
     }
     if (e.target.matches("input, select")) return;
     if (e.key === " " && !e.repeat) { e.preventDefault(); pause(); }
-    const name = {g: "guide", i: "encounters", e: "settings", m: "atlas", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
+    const name = {g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
     if (name) $(name).click();
     if (/^[1-4]$/.test(e.key)) document.querySelectorAll("[data-mode]")[Number(e.key) - 1].click();
     if (e.key.startsWith("Arrow")) {
@@ -1151,6 +1222,7 @@
     $("population").textContent = `${world.cells.length} protists`;
     atlas.indicator();
     if (page === "atlas") atlas.update();
+    if (page === "depth") depth.update();
     $("mag").innerHTML = view.mag.toFixed(1) + "&times;";
     const unit = [10, 20, 50, 100, 200, 500, 1000].filter(v => v * view.z <= 118).pop() || 10;
     $("ruler").style.width = (unit * view.z) + "px";
@@ -1173,6 +1245,21 @@
 
   let last = performance.now(), lastUI = 0, debt = 0;
   function frame(now) {
+    if (volume.layers.length < volume.size) {
+      $("aquarium").inert = true;
+      if (!volume.tick && volume.layers.length === 1) view.draw(world, null, null, null, mode);
+      $("notice").hidden = false;
+      $("notice").textContent = `Building section ${volume.layers.length + 1} of ${volume.size}`;
+      volume.addSection();
+      if (volume.layers.length === volume.size) {
+        $("aquarium").inert = false;
+        $("notice").hidden = true;
+        last = sampleTime = performance.now();
+        depth.show();
+      }
+      requestAnimationFrame(frame);
+      return;
+    }
     if (!paused) debt += Math.min(0.1, (now - last) / 1000) * speed;
     last = now;
     let iterations = 0;
@@ -1180,15 +1267,22 @@
     const started = performance.now();
     const frameBudget = 24 * Math.max(1, Math.min(3, speed));
     while (!paused && debt >= STEP && iterations < 6 && (!iterations || performance.now() - started < frameBudget)) {
-      if (!engine.step()) break;
+      if (!volume.step(engine, started + frameBudget)) break;
       debt -= STEP; iterations++;
     }
     if (!paused && now - sampleTime >= 1000) {
-      ticksPerSecond = (world.tick - sampleTick) * 1000 / (now - sampleTime);
-      sampleTime = now; sampleTick = world.tick;
+      ticksPerSecond = (volume.tick - sampleTick) * 1000 / (now - sampleTime);
+      sampleTime = now; sampleTick = volume.tick;
     }
     debt = Math.min(STEP, debt);
     if (dirty || iterations) {
+      if (selected && !selected.dead && selected.section != null && selected.section !== world.section) {
+        const cell = selected, lens = panel.classList.contains("microscope"), track = following;
+        detail(cell, cell.s, true, depth.show);
+        if (lens) $("lensButton").click();
+        following = track;
+        toast(`${cell.s.name} crossed into Z${cell.section + 1}`);
+      }
       if (following && selected && !selected.dead) centerOn(selected);
       if ((dirty && !following) || now - lastUI > 240 || paused) { instruments(); lastUI = now; }
       view.draw(world, selected, hover, pointer, mode);

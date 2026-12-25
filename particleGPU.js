@@ -45,8 +45,9 @@ struct Vertex {
 }`;
 
   class Layer {
-    constructor(view) {
+    constructor(view, foodLimit = Watershed.limits.food) {
       this.view = view;
+      this.foodLimit = foodLimit;
       this.frames = 0;
       this.colors = new Map();
     }
@@ -81,7 +82,7 @@ struct Vertex {
         data.set(p.phase < 2 ? [0.8, 1, 0.78, 0.31] : p.phase > 5 ? [1, 0.88, 0.65, 0.38] :
           [0.58, 0.94, 1, 0.4], 8 * i + 4);
       });
-      this.food = new Float32Array(Watershed.limits.food * 8);
+      this.food = new Float32Array(this.foodLimit * 8);
       this.instances = buffer(data.byteLength + this.food.byteLength, GPUBufferUsage.VERTEX);
       gpu.queue.writeBuffer(this.instances, 0, data);
       this.ready = true;

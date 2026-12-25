@@ -5,7 +5,7 @@
 if (typeof document === "undefined") {
   importScripts("multiscale.js", "limnology.js", "physiology.js", "community.js",
     "freshwater.js", "rotifers.js", "trophic.js", "pollution.js", "lifeCycles.js",
-    "succession.js", "watershed.js", "encounters.js", "pond.js", "gridGPU.js");
+    "succession.js", "watershed.js", "strategies.js", "encounters.js", "pond.js", "gridGPU.js");
 }
 
 const PondEngine = (() => {

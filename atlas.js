@@ -139,7 +139,7 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
       const {x, y} = p.host || p;
       g.fillStyle = "#ff8bbd"; g.fillRect(x - 18, y - 18, 36, 36);
     }
-    if (basin.dye) {
+    if (basin.dye && basin.dye.share !== 0) {
       g.fillStyle = "#ffec59";
       for (const i of w.transport.nodes) {
         if (w.dye[i] < 1e-7) continue;
@@ -200,9 +200,11 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
     $("breakdown").hidden = !basin.dye;
     if (basin.dye) {
       const {origin, destination, start} = basin.dye;
+      $("seeDye").disabled = basin.dye.share === 0;
       $("passage").textContent = `${reaches[origin].name} to ${reaches[destination].name} / ${Math.floor(world.time - start)} s`;
       for (const [i, el] of [...$("fractions").children].entries()) el.style.flex = rows[i].dye;
-      $("distribution").textContent = rows.map((v, i) => v.dye >= 0.0005 ? `${reaches[i].name} ${(100 * v.dye).toFixed(1)}%` : "").filter(Boolean).join(" / ");
+      $("distribution").textContent = (world.volume ? `Z${world.section + 1}: ${(100 * basin.dye.share).toFixed(2)}% of pulse. ` : "") +
+        rows.map((v, i) => v.dye >= 0.0005 ? `${reaches[i].name} ${(100 * v.dye).toFixed(1)}%` : "").filter(Boolean).join(" / ");
     }
     arrivals(force);
   }

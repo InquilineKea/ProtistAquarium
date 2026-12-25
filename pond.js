@@ -4,6 +4,7 @@ const Pond = (() => {
   const lake = typeof module === "undefined" ? Limnology : require("./limnology.js");
   const life = typeof module === "undefined" ? CellLife : require("./physiology.js");
   const community = typeof module === "undefined" ? Community : require("./community.js");
+  const behavior = typeof module === "undefined" ? Strategies : require("./strategies.js");
   const expand = typeof module === "undefined" ? freshwater : require("./freshwater.js");
   const contacts = typeof module === "undefined" ? Encounters : require("./encounters.js");
   const cycles = typeof module === "undefined" ? LifeCycles : require("./lifeCycles.js");
@@ -359,11 +360,12 @@ const Pond = (() => {
   const STEP = 1 / 30;
 
   class World {
-    constructor(seed = 909) {
+    constructor(seed = 909, section = 0, dense = false) {
       this.rand = random(seed);
       this.heredity = random(seed ^ 0x14ac789);
       this.water = new Water();
-      this.limits = limits;
+      this.section = section;
+      this.limits = dense ? {...limits, patches: 8400, food: 11200, patchGrowth: 9600, plastic: 4200} : limits;
       this.basin = new basin.Basin(this, ground, lake);
       this.pollution = new pollution.Load(this, random(seed ^ 0x42dc1a), ground, lake);
       this.plants = vegetation();
@@ -380,7 +382,8 @@ const Pond = (() => {
       this.totals = {born: 0, hunted: 0, lost: 0, filtered: 0, scavenged: 0, rotifersEaten: 0};
       this.bins = Array.from({length: COLS * Math.ceil(H / BUCKET)}, () => []);
       this.counts = Object.fromEntries(species.map(s => [s.name, 0]));
-      this.time = this.tick = this.id = 0;
+      this.time = this.tick = 0;
+      this.id = section * 1000000;
       this.current = this.richness = this.light = this.sun = this.aeration = 1;
       this.temperature = 21;
       this.climate = new succession.Climate();
@@ -393,7 +396,7 @@ const Pond = (() => {
       this.closed = false;
       this.cycle = false;
       this.immigration = true;
-      for (const [name, x, y, size, angle] of opening) {
+      if (!section) for (const [name, x, y, size, angle] of opening) {
         const c = this.add(name, x + 2280, y + 1130, size, angle);
         c.featured = true;
         c.energy = 0.78;
@@ -404,7 +407,7 @@ const Pond = (() => {
       for (const s of species) {
         while (this.counts[s.name] < s.count) this.scatter(s, true);
       }
-      for (let j = 0; j < limits.patches; j++) this.sow();
+      for (let j = 0; j < this.limits.patches; j++) this.sow();
       for (const s of rotifers.kinds) {
         for (let j = 0; j < s.count; j++) this.scatter(s);
       }
@@ -433,7 +436,7 @@ const Pond = (() => {
         y = s.oxygenBand || s.glide ? base - s.r - 25 : s.woodland ? base - 60 - this.rand() * 310 :
           s.anchor || s.bottom ? base - (65 + this.rand() * 190) :
           97 + this.rand() * (base - 205) * (s.habitat === "Sunlit water" ? 0.62 : 1);
-        if (!this.tick && Math.abs(x - 3000) < 797 && y > 1190 && s.r > 10) continue;
+        if (!this.section && !this.tick && Math.abs(x - 3000) < 797 && y > 1190 && s.r > 10) continue;
         if (this.cells.every(c => (c.x - x) ** 2 + (c.y - y) ** 2 > ((c.r + s.r) * 1.18) ** 2)) break;
       }
       return this.add(s.name, x, y, 0.68 + this.rand() * 0.47, undefined, "immigration");
@@ -451,6 +454,8 @@ const Pond = (() => {
         rest: 0, recoil: 0, ext: 1, activity: "Drifting", chase: null,
         plastic: 0, plasticArea: 0, contactStress: 0, lastZone: basin.zone(x), crossings: 0,
         leaf: null, fear: null, refuge: null, pursuit: null, held: null, heldBy: null,
+        patch: null, revisits: 0, failedDiet: null, cautionUntil: 0, poorSite: 0, departure: null,
+        section: this.section, transit: 0,
         sx: 0, sy: 0, patches: 0, touched: false, foodAngle: null, caught: null,
         lastMeal: "", lastGraze: false, cyst: false, mate: null, infection: null, carrier: null,
         // Reserve optional slots in the same order for every swimmer. A common
@@ -501,7 +506,7 @@ const Pond = (() => {
     }
 
     particle(x, y, detritus = false, type = microbes[0], internalMass, source = "feeding") {
-      if (this.food.length >= limits.food) {
+      if (this.food.length >= this.limits.food) {
         if (internalMass) this.water.pom[this.water.cell(x, y)] += internalMass;
         return;
       }
@@ -557,10 +562,10 @@ const Pond = (() => {
         const px = c.x + c.direction * c.r;
         this.add(name, px, ground(px) - 60, 0.82);
       } else if (name === "Detritus") {
-        if (this.food.length >= limits.food) return false;
+        if (this.food.length >= this.limits.food) return false;
         this.particle(x, y, true);
       } else if (name === "Bacteria") {
-        if (this.food.length > limits.food - 24) return false;
+        if (this.food.length > this.limits.food - 24) return false;
         for (let j = 0; j < 24; j++) this.particle(x + 37 * (this.rand() - 0.5), y + 37 * (this.rand() - 0.5));
       } else {
         if (!types[name].rotifer && this.cells.length >= limits.cells) return false;
@@ -719,6 +724,7 @@ const Pond = (() => {
             if (p.id && edible) {
               if (s.corona || (s.jaws && p.s.rotifer)) score *= 0.43;
               if (s.hunter) {
+                if (c.failedDiet === p.s && c.age < c.cautionUntil && c.energy > 0.25) score *= 6;
                 // Remember a moving target; favor affordable handling times.
                 const load = p.r / r;
                 score *= (p === c.pursuit ? 0.47 : 1) * (0.72 + 0.28 * load / (s.specialist ? 2 : 1));
@@ -779,6 +785,7 @@ const Pond = (() => {
       }
       c.meals++;
       life.ingest(c, p, meal);
+      behavior.meal(this, c, p);
       c.lastGraze = !!(p.s.photo && !retained);
       if (c.lastGraze) this.water.cue[this.water.cell(p.x, p.y)] += 1;
       if (c.s.digestiveCyst) {
@@ -828,6 +835,7 @@ const Pond = (() => {
       this.feeding.record(this.time, portion, c, taken);
       life.ingest(c, portion, taken);
       c.lastMeal = name;
+      if (filter) c.poorSite = 0;
       c.meals++;
       c.flash = 1;
       if (filter) this.totals.scavenged++;
@@ -866,16 +874,23 @@ const Pond = (() => {
       const seeking = c.dispersal > 3.5;
       c.dispersal += dt;
       c.a += dt * (0.81 * sin(c.dispersal * 2 + c.phase) + this.water.rotation(c));
-      if (seeking) c.a += dt * 2.9 * cos(c.a);
+      if (seeking) {
+        if (!c.landing || (this.tick + c.id) % 6 === 0) c.landing = behavior.site(this.water, c);
+        const target = atan2(Math.max(6, ground(c.x) - c.r - c.y), c.landing.x - c.x);
+        c.a += clamp(atan2(sin(target - c.a), cos(target - c.a)), -dt * 3, dt * 3);
+      }
       c.swim = 48 * c.motor * rate;
       c.x = clamp(c.x + dt * (cos(c.a) * c.swim + c.u), c.r + 26, W - c.r - 26);
       const bed = ground(c.x);
       c.y = clamp(c.y + dt * (sin(c.a) * c.swim + c.v), c.r + 26, bed - c.r);
-      c.activity = seeking ? "Seeking substrate" : "Swimming daughter";
-      if (seeking && c.y >= bed - c.r * 1.14) {
+      c.activity = seeking ? "Seeking substrate" : c.departure ? "Leaving old stalk" : "Swimming daughter";
+      if (seeking && c.y >= bed - c.r * 1.14 &&
+          (c.dispersal > 16 || (c.landing.score > 0.42 && Math.abs(c.x - c.landing.x) < 32))) {
         c.dispersal = 0;
         c.ax = c.x; c.ay = bed; c.ext = 0.05; c.swim = 0;
         c.length = c.r * (4 + this.rand() * 2.6);
+        c.landing = c.departure = null;
+        this.contacts.note("settlements", c, null, "attached to the bed", "Pumping resumes as the new stalk extends.");
         this.record(c, "settled on the bed");
       }
     }
@@ -997,6 +1012,8 @@ const Pond = (() => {
         } else if (c.leaf && !c.leaf.dead && c.gut <= 0 && !c.wrap && !p?.id) {
           target = atan2(c.leaf.y - y, c.leaf.x - x);
           c.activity = "Approaching leaf film";
+        } else if (c.patch && (target = behavior.search(c, dt)) != null) {
+          speed *= c.patch.returning ? 1.18 : 0.72;
         } else if ((s.grazer || s.seeker) && c.foodAngle != null) {
           target = c.foodAngle;
           c.activity = "Tracking bacteria";
@@ -1009,7 +1026,7 @@ const Pond = (() => {
           const delta = s.tax * (y / H - (1 - this.sun) * 0.45 - 0.12);
           c.a -= clamp(delta, -0.44, 0.44) * cos(c.a) * dt;
         }
-        if (target !== undefined && !c.reverse) {
+        if (target != null && !c.reverse) {
           const diff = atan2(sin(target - c.a), cos(target - c.a));
           c.a += c.motor * clamp(diff, -3.9 * dt, 3.9 * dt);
         }
@@ -1192,6 +1209,7 @@ const Pond = (() => {
       life.actuate(c, dt, rate);
       if (s.rotifer) rotifers.prepare(c, this, i, dt);
       this.contacts.signal(c, dt, i);
+      if (s.name === "Vorticella") behavior.reassess(this, c, dt);
       c.cycleAge += dt;
       const mature = s.parasite ? 0.046 : 0.18 + 0.003 * c.fullRadius;
       const growth = Math.min(Math.max(0, mature - c.body), c.energy, dt * c.atp * 0.009);
@@ -1264,7 +1282,7 @@ const Pond = (() => {
         w.pom[i] += p.mass - film;
         p.dead = true;
         p.fate = "Recycled into the water";
-      } else if (!dead && this.tick % 30 === 0 && p.growth >= 1 && this.food.length < limits.patchGrowth) {
+      } else if (!dead && this.tick % 30 === 0 && p.growth >= 1 && this.food.length < this.limits.patchGrowth) {
         p.mass *= 0.5;
         p.cells = Math.round(p.mass * 1e5 / 0.074);
         this.particle(p.x + sin(rot) * 7, p.y + cos(rot) * 7, false, p.s, p.mass);
@@ -1370,7 +1388,7 @@ const Pond = (() => {
       this.rotifers = this.rotifers.filter(c => !c.dead);
       this.food = this.food.filter(p => !p.dead);
       this.ripples = this.ripples.filter(r => this.time - r.t < 0.85);
-      if (!this.closed && this.food.length < 3000 * this.richness && this.rand() < 0.9) {
+      if (!this.closed && this.food.length < 3000 * this.richness * (this.limits.patches / limits.patches) && this.rand() < 0.9) {
         for (let j = 0; j < 5; j++) this.sow();
       }
       if (!this.closed && this.immigration && this.tick % 60 === 0 && this.cells.length < limits.immigration) {

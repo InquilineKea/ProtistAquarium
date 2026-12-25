@@ -167,11 +167,12 @@ const Watershed = (() => {
       const w = this.world.water;
       const side = j === 0 ? 1 : j === reaches.length - 1 ? -1 : direction < 0 ? -1 : 1;
       const x = (j + (side > 0 ? 1 : 0)) * span - side * 210, y = 244;
-      if (!this.dye) w.solutes.push(w.dye);
+      if (!w.solutes.includes(w.dye)) w.solutes.push(w.dye);
       w.dye.fill(0);
       const i = w.cell(x, y);
       for (let k = -1; k <= 1; k++) for (let n = -1; n <= 1; n++) w.dye[i + k * w.nx + n] = 1 / 9;
       this.dye = {start: this.world.time, x, y, origin: j, destination: j + side};
+      this.world.volume?.marker(this.world);
       this.drift = side;
       this.sample(false);
       return this.dye;
@@ -225,7 +226,7 @@ const Watershed = (() => {
       if (this.dye) {
         this.dye.x = (peakSite % w.nx + 0.5) * w.dx;
         this.dye.y = (floor(peakSite / w.nx) + 0.5) * w.dx;
-        const error = abs(1 - rows.reduce((sum, r) => sum + r.dye, 0));
+        const error = abs((this.dye.share ?? 1) - rows.reduce((sum, r) => sum + r.dye, 0));
         if (!(error < 1e-9)) throw Error(`Unbalanced tracer: ${error}`);
         this.peak = max(this.peak, error);
       }

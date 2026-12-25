@@ -10,7 +10,11 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
   function locate(name, id, back) {
     const s = byName.get(name);
     if (!s) return;
-    const exact = id && world.individuals().find(c => c.id === id && !c.dead);
+    let exact;
+    if (id) for (const layer of world.volume?.layers || [world]) {
+      exact = layer.individuals().find(c => c.id === id && !c.dead);
+      if (exact) break;
+    }
     detail(exact || find(s), s, true, back);
     if (!exact && id) toast(`The individual #${id} is gone. Showing the species guide.`);
   }
@@ -128,7 +132,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
 
   const load = world.pollution;
   let site, source = "storm", strength = 1, particleId;
-  const full = `No pulse added. The pond can track ${Pollution.limit} pieces. Net loose particles or choose a smaller dose.`;
+  const full = `No pulse added. This section tracks up to ${load.limit} pieces. Net loose particles or choose a smaller dose.`;
 
   function expose(c) {
     if (!c || c.dead) return;
@@ -225,7 +229,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
     $("applyPulse").onclick = () => apply(() => {
       const first = load.serial + 1;
       const ok = load.dose(source, site.x, site.y, strength);
-      if (load.serial >= first) particleId = first;
+      if (load.serial >= first) particleId = load.offset + first;
       return ok;
     });
     $("prevPiece").onclick = () => samplePiece(-1);
@@ -306,11 +310,12 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
     $("sampleSite").innerHTML = row("Light / oxygen", `${pct(w.light[i])} / ${pct(w.o[i])}`) +
       row("Cloudiness index", w.turbidity[i].toFixed(3)) + row("Dissolved pollutant", w.pollutant[i].toFixed(3)) +
       row("Nitrate / phosphate", `${w.n[i].toFixed(3)} / ${w.phosphate[i].toFixed(3)}`);
-    $("totalPlastic").textContent = `${load.serial} added`;
+    $("totalPlastic").textContent = `${load.serial} added here`;
     const parts = [["Free", s.free], ["Bed", s.bed], ["Inside", s.inside], ["Removed", load.removed]];
     $("partition").innerHTML = parts.map(([, n]) => `<i style="flex:${n}"></i>`).join("");
     $("compartments").innerHTML = parts.map(([name, n]) => `<span>${name}<b>${n}</b></span>`).join("");
     $("transportStats").innerHTML = row("Dry plastic in pond", `${s.polymerPg.toFixed(1)} pg`) +
+      (load.balance.fluxes.depth ? row("Net via depth", load.balance.fluxes.depth.plastic || 0) : "") +
       row("Swallowed / expelled", `${load.swallowed} / ${load.egested}`) +
       row("Pieces passed in prey", load.passed);
     const hosts = [...new Set(load.particles.map(p => p.host).filter(Boolean))].sort((a, b) => b.plastic - a.plastic);
@@ -331,6 +336,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
     $("chemicalLedger").innerHTML = row("Silt in water / bed", `${amount(s.suspended)} / ${amount(s.deposit)}`) +
       row("Silt added / removed", `${amount(load.mudAdded)} / ${amount(load.cleared)}`) +
       row("Pollutant added", amount(load.chemicalAdded)) + row("Dissolved incl. pores", amount(s.dissolved)) +
+      (load.balance.fluxes.depth ? row("Net pollutant via depth", (load.balance.fluxes.depth.chemical || 0).toFixed(3)) : "") +
       row("On plastic", amount(s.bound)) + row("Degraded / removed", `${amount(load.decayed)} / ${amount(load.filtered)}`) +
       row("Peak relative error", load.balance.peak.toExponential(1));
     $("pollutionHistory").innerHTML = load.history.slice(0, 8).map(e =>

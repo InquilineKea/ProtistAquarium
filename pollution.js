@@ -52,6 +52,9 @@ const Pollution = (() => {
       this.lake = lake;
       this.random = random;
       this.ground = ground;
+      this.limit = world.limits.plastic || limit;
+      this.offset = world.section * 1000000;
+      this.chemicalActive = false;
       this.particles = [];
       this.history = [];
       this.serial = this.removed = this.swallowed = this.passed = this.egested = 0;
@@ -71,7 +74,7 @@ const Pollution = (() => {
           scale <= 0 || scale > 4 || radius < w.dx) return false;
       const storm = kind === "storm";
       const count = storm || kind === "mixed" || shapes[kind] ? Math.round(scale * 90) : 0;
-      if (this.particles.length + count > limit) return false;
+      if (this.particles.length + count > this.limit) return false;
       x = clamp(x, 30, w.nx * w.dx - 30);
       y = clamp(y, 30, this.ground(x) - 12);
       const chemical = storm || kind === "solute" ? 54 * scale : 0;
@@ -102,7 +105,7 @@ const Pollution = (() => {
         }
         this.mudAdded += mud;
         this.chemicalAdded += chemical;
-        if (chemical && !w.solutes.includes(w.pollutant)) w.solutes.push(w.pollutant);
+        if (chemical) this.activate();
       }
       let polymerPg = 0;
       for (let j = 0; j < count; j++) {
@@ -112,7 +115,7 @@ const Pollution = (() => {
         const shape = shapes[kind] ? kind : ["bead", "fiber", "shard"][j % 3];
         const size = geometry(shape, this.random);
         polymerPg += size.massPg;
-        this.particles.push({id: ++this.serial, shape, ...size, x: px, y: py, a: angle, coat: 0,
+        this.particles.push({id: this.offset + ++this.serial, shape, ...size, x: px, y: py, a: angle, coat: 0,
           host: null, bed: false, until: 0, bound: 0, transfers: 0});
       }
       this.balance.boundary(kind, "plastic", count);
@@ -123,6 +126,12 @@ const Pollution = (() => {
       world.ripple(x, y, "#ffa4c8", radius);
       this.refresh();
       return true;
+    }
+
+    activate() {
+      const w = this.world.water;
+      this.chemicalActive = true;
+      if (!w.solutes.includes(w.pollutant)) w.solutes.push(w.pollutant);
     }
 
     refresh() {
@@ -230,7 +239,7 @@ const Pollution = (() => {
 
     advance(dt) {
       const world = this.world, w = world.water;
-      if (this.chemicalAdded) {
+      if (this.chemicalActive) {
         const loss = -Math.expm1(-dt * 0.007);
         for (const i of w.transport.nodes) {
           const amount = w.pollutant[i] * loss;
@@ -244,12 +253,27 @@ const Pollution = (() => {
       // Stokes-Einstein in um^2/s for a 1 um sphere; apply shape drag below.
       const diffusion = 1.380649e-5 * (273.15 + temp) / (3 * PI * this.lake.viscosity(temp));
       const feeders = world.individuals().filter(c => c.s.corona || c.s.filtersPOM || c.s.diet.includes("Bacteria"));
+      // Bin mouth footprints, preserving feeder order and the exact capture
+      // test. A dense release no longer scans every grazer for every piece.
+      const stride = Math.ceil(w.nx * w.dx / 120) + 2;
+      const bucket = (x, y) => Math.floor(x / 120) + stride * Math.floor(y / 120);
+      const mouths = new Map();
+      if (this.particles.length > 128) for (const c of feeders) {
+        const x = c.x + 0.63 * c.r * cos(c.a), y = c.y + 0.63 * c.r * sin(c.a);
+        const r = max(10, 0.57 * c.r);
+        for (let j = bucket(0, y - r); j <= bucket(0, y + r); j += stride) {
+          for (let i = j + bucket(x - r, 0); i <= j + bucket(x + r, 0); i++) {
+            if (!mouths.has(i)) mouths.set(i, []);
+            mouths.get(i).push(c);
+          }
+        }
+      }
       for (const p of this.particles) {
         const shape = shapes[p.shape];
         if (p.host && world.time >= p.until) this.moveTo(p, null);
         const pos = p.host || p;
         const i = w.cell(pos.x, pos.y);
-        if (this.chemicalAdded) {
+        if (this.chemicalActive) {
           // Reversible sorption. Faster desorption in the gut; the released
           // stressor returns to the local dissolved pool rather than vanishing.
           const flux = p.host ? p.bound * Math.expm1(-0.15 * dt) :
@@ -276,13 +300,16 @@ const Pollution = (() => {
           p.y = clamp(p.y + dt * (p.v + fall) + step * sin(angle), 30, floor);
           p.bed = p.y >= floor;
         }
-        if (world.time >= p.until) this.ingest(p, feeders, dt);
+        if (world.time >= p.until) {
+          const nearby = mouths.size ? mouths.get(bucket(p.x, p.y)) : feeders;
+          if (nearby) this.ingest(p, nearby, dt);
+        }
       }
     }
 
     check(recount = false) {
       const w = this.world.water;
-      if (!this.serial && !this.chemicalAdded && !this.mudAdded) return;
+      if (!this.serial && !this.particles.length && !this.chemicalActive && !this.mudAdded && !this.balance.fluxes.depth) return;
       if (recount) {
         let dissolved = 0, suspended = 0, deposit = 0;
         for (const i of w.transport.nodes) {

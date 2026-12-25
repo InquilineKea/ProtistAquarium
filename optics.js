@@ -86,7 +86,7 @@ const Optics = (() => {
   // view. Only the lens changes scale; agents stay in their original tank.
   function encounter(canvas, world, group) {
     const g = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
-    const alive = group.filter(c => !c.dead);
+    const alive = group.filter(c => !c.dead && c.section === world.section);
     const frame = alive.length ? alive : group;
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
     for (const c of frame) {
@@ -124,6 +124,14 @@ const Optics = (() => {
     }
     g.globalAlpha = 1;
     for (const c of alive) {
+      const site = c.patch && c.age < c.patch.until ? c.patch : c.departure;
+      if (site) {
+        const color = marks[group.indexOf(c)];
+        g.setLineDash([6 / z, 7 / z]);
+        line(g, c.x, c.y, site.x, site.y, color, 2 / z);
+        paint(g, oval(site.x, site.y, c.patch ? 48 : 18), color + "12", color, 2 / z);
+        g.setLineDash([]);
+      }
       const prey = c.mate || c.carrier || c.held || c.pursuit || c.chase;
       if (prey && alive.includes(prey) && !c.fear) {
         g.setLineDash(c.held || c.mate || c.carrier ? [] : [10 / z, 9 / z]);
@@ -154,7 +162,7 @@ const Optics = (() => {
     g.fillStyle = "#cae9df"; g.font = "24px Consolas, monospace"; g.textAlign = "left";
     g.fillText(`${scale} \u00b5m`, end + 16, h - 25);
     g.textAlign = "right";
-    g.fillText(alive.length ? `t ${world.time.toFixed(1)} s` : "No survivors", w - 32, h - 25);
+    g.fillText(alive.length ? `t ${world.time.toFixed(1)} s` : "No local survivors", w - 32, h - 25);
     g.restore();
   }
 
