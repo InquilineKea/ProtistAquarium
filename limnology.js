@@ -26,6 +26,7 @@ const Limnology = (() => {
   function inventory(world) {
     const w = world.water;
     let bio = world.tardigrade.mass, carbon = 0, nitrogen = w.n2Gas, phosphorus = 0;
+    for (const egg of world.tardigrade.eggs) bio += egg.mass;
     for (const c of world.cells) if (!c.dead) bio += organic(c);
     for (const c of world.rotifers) if (!c.dead) bio += organic(c);
     for (const p of world.food) if (!p.dead) bio += p.mass;

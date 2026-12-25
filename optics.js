@@ -3,6 +3,7 @@
 const Optics = (() => {
   const {paint, oval, line, radial} = Specimens;
   const {sin, cos, PI} = Math;
+  const slide = new Microscopy.Slide();
 
   function localFlow(g, water, x, y, radius, z) {
     const delta = radius / 5, v = {};
@@ -49,17 +50,18 @@ const Optics = (() => {
     g.restore();
   }
 
-  function lens(canvas, world, c, expanded, vector, labels) {
+  function lens(canvas, world, c, expanded, vector, labels, sample = -1) {
     const g = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
-    const {r, x, y, s} = c;
+    const {r, x, y, s, a} = c.points ? Microcosm.position(c, sample, Pond.ground, {}) : c;
     const radius = c.s.rays ? 2.68 : c.s.neck ? 3.3 : c.division || c.edge || s.trunk || s.suctor || s.collar ? 2.05 : 1.72;
     const z = h / (radius * r * 2);
-    const tilt = (s.animal && c.direction < 0 ? PI : 0) + (s.anchor && !c.dispersal ? -0.92 : -0.21) - c.a;
+    const tilt = (s.animal && c.direction < 0 ? PI : 0) + (s.anchor && !c.dispersal ? -0.92 : -0.21) - a;
     const ox = w * (s.neck || s.trunk ? 0.35 : 0.5), oy = h * 0.5;
     g.clearRect(0, 0, w, h);
     g.fillStyle = radial(g, w / 2, oy, w * 0.59, [[0, "#153a46"], [0.72, "#08222c"], [1, "#051820"]]);
     g.fillRect(0, 0, w, h);
-    if (expanded) {
+    if (expanded) slide.render(canvas, world, {x, y, z, tilt, ox, oy, target: c, sample});
+    if (expanded && !Microscopy.settings.mode) {
       for (let i = 1; i <= 4; i++) paint(g, oval(ox, oy, i * h * 0.113), null, "#b3ffea12", 1.4);
       for (let j = 0; j < 72; j++) {
         const a = j * PI / 36, R = h * 0.451, R2 = R - (j % 6 ? 7 : 17);
@@ -69,32 +71,18 @@ const Optics = (() => {
     g.save();
     g.translate(ox, oy); g.scale(z, z); g.rotate(tilt); g.translate(-x, -y);
     if (expanded && vector) localFlow(g, world.water, x, y, r * radius, z);
-    if (expanded) {
-      for (const p of world.food) {
-        if (p === c || Math.abs(p.x - x) + Math.abs(p.y - y) > 3 * r * radius) continue;
-        if (p.s.bacterium) Specimens.draw(g, p, world.time, z);
-        else line(g, p.x - p.r, p.y, p.x + p.r, p.y, "#c58647cc", p.r);
-      }
-      const prey = Encounters.focus(c) || c.chase;
-      if (prey?.id && !prey.dead && !c.cyst && !c.dispersal && (c.gut <= 0 || c.pursuer) && prey !== c.infection) {
-        Specimens.draw(g, prey, world.time, z);
-      }
-    }
-    Specimens.draw(g, c, world.time, z);
-    if (expanded && c.infection) Specimens.draw(g, c.infection, world.time, z);
-    for (const p of world.pollution.particles) {
-      if (p.host === c || (!p.host && expanded && Math.hypot(p.x - x, p.y - y) < 3 * radius * r)) {
-        Specimens.plastic(g, p, z);
-      }
+    if (!expanded) {
+      Specimens.draw(g, c.points ? Microcosm.position(c, sample, Pond.ground, {}) : c, world.time, z);
+      for (const p of world.pollution.particles) if (p.host === c) Specimens.plastic(g, p, z);
     }
     g.restore();
     if (expanded) {
       if (labels && c.vacuoles && !c.s.colony && !c.cyst && !c.heldBy && !c.s.contractile) {
         cellLabels(g, c, ox, oy, z, c.a + tilt);
       }
-      const scale = [1, 2, 5, 10, 20, 50, 100].filter(d => d * z < 0.19 * w).pop() || 1;
+      const scale = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].filter(d => d * z < 0.19 * w).pop() || 0.1;
       const end = 32 + scale * z;
-      const color = "#c2e6db";
+      const color = Microscopy.ink();
       line(g, 32, h - 26, end, h - 26, color, 2.6);
       for (const x0 of [32, end]) line(g, x0, h - 36, x0, h - 26, color, 2.6);
       g.fillStyle = color; g.font = "21px Consolas, monospace";
@@ -178,9 +166,12 @@ const Optics = (() => {
       if (inside(c) && !group.includes(c)) Specimens.draw(g, c, world.time, z);
     }
     for (const p of world.food) {
-      if (inside(p)) paint(g, oval(p.x, p.y, p.r), p.s.color);
+      if (!inside(p)) continue;
+      if (p.points) Specimens.cohort(g, p, world.time, z);
+      else paint(g, oval(p.x, p.y, p.r), p.s.color);
     }
     g.globalAlpha = 1;
+    Specimens.mat(g, world, left, right, z);
     for (const c of alive) {
       if (pumps) feedingCurrents(g, water, c, z, marks[group.indexOf(c)]);
       const site = c.patch && c.age < c.patch.until ? c.patch : c.departure;

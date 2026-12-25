@@ -22,7 +22,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
   function paths(routes) {
     const colors = Trophic.colors;
     const left = ["Bacteria", "Detritus", "Algae", "Grazers", "Hunters", "Rotifers"];
-    const right = ["Grazers", "Algae", "Hunters", "Rotifers", "Tardigrade"];
+    const right = ["Bacteria", "Grazers", "Algae", "Hunters", "Rotifers", "Tardigrade"];
     const y = (names, name) => (names.indexOf(name) + 0.5) * 300 / names.length;
     const peak = Math.max(0.00001, ...routes.map(r => r.carbon));
     const lines = routes.map(r => {

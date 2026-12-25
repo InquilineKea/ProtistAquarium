@@ -134,6 +134,33 @@ function freshwater(taxon, types) {
     "A compact, rolling colony of tightly packed cells. Their outward-facing flagella steer the entire group toward light.",
     {...east, photo: 0.98, colony: true, spring: true, roll: true, tax: 0.6});
 
+  const nano = {nano: true, flags: 2, seeker: true};
+  taxon("Spumella", "Colorless chrysophyte", "Nanograzer", "#b5f4e2", 3.4, 26, 17, bacteria,
+    "Two unequal flagella steer a tiny grazer. It bends toward individual bacterial swimmers and engulfs one at a time.", nano);
+  taxon("Ochromonas", "Golden flagellate", "Mixotroph", "#ffd16c", 5, 22, 12, bacteria,
+    "Light powers its golden plastids. In shade, bacterial prey make a larger contribution to its reserves.",
+    {...nano, photo: 0.43, tax: 0.38});
+  taxon("Rhynchomonas", "Kinetoplastid", "Surface nanograzer", "#efc691", 4.6, 13, 10, bacteria,
+    "A short mobile snout probes bacteria on sediment while a trailing flagellum follows the cell.",
+    {...nano, trailing: true, bottom: true, snout: true});
+  taxon("Petalomonas", "Gliding euglenid", "Surface nanograzer", "#efa9cf", 6.4, 10, 8, bacteria,
+    "A flattened, colorless euglenid slides along the film, sampling attached bacteria with its leading end.",
+    {...nano, flags: 1, leading: true, bottom: true});
+  taxon("Monosiga", "Choanoflagellate", "Collar nanograzer", "#89e2ff", 4.2, 14, 12, bacteria,
+    "A single flagellum pulls water past a collar of microvilli. The collar intercepts small cells ahead of the swimmer.",
+    {...nano, collar: true, flags: 1});
+  taxon("Desmarella", "Colonial choanoflagellate", "Collar nanograzer", "#96fbcf", 7.8, 11, 6, bacteria,
+    "A short row of flagellated cells swims together. The shared front intercepts bacteria across a wider band.",
+    {...nano, flags: 1, colony: true, collar: true, row: true});
+  taxon("Paraphysomonas", "Scaled chrysophyte", "Nanograzer", "#c7beff", 5.1, 20, 9, bacteria,
+    "Tiny silica scales surround the cell. Two flagella direct bacteria toward the feeding pole.", {...nano, scales: true});
+  taxon("Heteromita", "Cercozoan flagellate", "Surface nanograzer", "#87e6d8", 4, 18, 8, bacteria,
+    "A trailing flagellum skims the substrate. Attached microbes and suspended cells are both food.",
+    {...nano, trailing: true, bottom: true});
+  const nanograzers = Object.values(types).filter(s => s.nano).map(s => s.name);
+  for (const name of ["Frontonia", "Stentor", "Lacrymaria", "Askenasia", "Dileptus", "Amoeba", "Halteria"]) {
+    types[name].diet.push(...nanograzers);
+  }
   for (const name of ["Dileptus", "Lacrymaria", "Tokophrya"]) types[name].diet.push("Cyclidium", "Colpidium");
   for (const name of ["Peranema", "Raphidiophrys", "Stentor"]) types[name].diet.push("Goniomonas");
   types.Bursaria.diet.push("Oxytricha", "Urocentrum", "Anisonema");

@@ -22,7 +22,51 @@ const Community = (() => {
       source: "nitrite oxidation", action: "Forming nitrate",
       info: "These spiral cells represent nitrite-oxidizing members of Nitrospira. They use oxygen to turn nitrite into nitrate, returning nitrogen to the pond's available mineral pool."}
   ];
-  for (const s of groups) {
+  // Shape, half-length (micrometers), preferred signal and swimming speed.
+  // Representative ecological guilds, not a species identification key.
+  const catalog = [
+    ["Limnohabitans", "rod", 0.94, "carbon", 23, "#69e2ef", "Tracks carbon-rich water around algae and litter."],
+    ["Spirillum", "spiral", 3.4, "oxygen", 44, "#9adfff", "A large corkscrew swimmer that seeks an oxygen band."],
+    ["Magnetospirillum", "magnet", 2.5, "magnetic", 32, "#f6c283", "Magnetic inclusions align the cell with a field. Reversals help it stay near a low-oxygen band."],
+    ["Caulobacter", "stalk", 1.25, "carbon", 22, "#e7b4ff", "A mobile swarmer settles and becomes a stalked surface resident.", "settle"],
+    ["Gallionella", "ribbon", 2.7, "fixed", 0, "#d99765", "Twisted ochre stalks mark a low-oxygen interface. Iron chemistry is not resolved.", "bed"],
+    ["Beggiatoa", "thread", 6, "sulfur", 6, "#eeeacf", "Gliding white filaments follow the oxygen and sulfide transition at the bed.", "bed"],
+    ["Thiothrix", "thread", 4.8, "sulfur", 0, "#c5dae1", "Anchored sulfur oxidizers form pale tufts on submerged surfaces.", "bed"],
+    ["Sphaerotilus", "sheath", 5.5, "fixed", 0, "#e6b881", "A clear sheath holds a chain of rods in an organic-rich film.", "bed"],
+    ["Oscillatoria", "thread", 6.5, "light", 7, "#52d4ad", "Cyanobacterial threads glide over illuminated sediment.", "mat"],
+    ["Nostoc", "beads", 5.8, "fixed", 0, "#8fd77e", "Beaded cyanobacterial chains embedded in a gelatinous mat.", "mat"],
+    ["Anabaena", "beads", 5.1, "fixed", 0, "#b4d56d", "A chain with occasional enlarged heterocysts. Nitrogen fixation is not modeled.", "mat"],
+    ["Microcystis", "cluster", 2.4, "float", 0, "#a6df59", "Buoyant colonies of small cyanobacteria share a gelatinous envelope.", "sun"],
+    ["Planktothrix", "thread", 5.4, "float", 0, "#9eb869", "Thin photosynthetic filaments drift and rise in the water column.", "sun"],
+    ["Snowella", "cluster", 2.1, "float", 0, "#75d197", "Small round photosynthetic cells cluster in mucilage.", "sun"],
+    ["Rhodopseudomonas", "rod", 1.4, "light", 19, "#f391ae", "A purple bacterium favoring lit, oxygen-poor water. Light supplements organic uptake.", "purple"],
+    ["Chlorobium", "rod", 0.91, "fixed", 0, "#91bb61", "Green sulfur bacteria use light near the reduced sediment boundary.", "green"],
+    ["Actinobacteria", "curve", 0.43, "passive", 0, "#d8f3e3", "Minute curved cells with low encounter efficiency for grazers."],
+    ["Aquaspirillum", "spiral", 2.2, "oxygen", 33, "#b1c1ff", "Helical swimmers reverse and tumble across oxygen gradients."],
+    ["Chromatium", "coccus", 1.8, "sulfur", 21, "#ef97cf", "Pigmented swimmers track illuminated sulfide-rich boundaries.", "green"],
+    ["Pseudanabaena", "sheath", 3.7, "light", 4, "#6ac99f", "Slender cyanobacterial filaments glide along the mat surface.", "mat"],
+    ["Bdellovibrio", "curve", 0.75, "prey", 53, "#ffb889", "A small predatory swimmer intercepts neighboring rods. The model transfers a fraction of prey carbon on contact, not a resolved infection cycle."]
+  ];
+  for (const [name, form, r, taxis, speed, color, info, habitat] of catalog) {
+    const solar = habitat === "mat" || habitat === "sun";
+    const benthic = habitat === "mat" || habitat === "bed" || habitat === "green" && !speed;
+    const sulfur = habitat === "green" || taxis === "sulfur";
+    const role = taxis === "prey" ? "Bacterial predator" : solar ? "Oxygen producer" : sulfur ? "Sulfur oxidizer" : "Carbon recycler";
+    groups.push({name, group: solar ? "Cyanobacterium" : benthic ? "Mat bacterium" : "Water-column bacterium",
+      role, r, taxis, speed, form, color, info, niche: habitat, benthic, solar, sulfur,
+      habitat: benthic ? "Bed" : habitat === "sun" ? "Sunlit water" : habitat === "settle" ? "Attached" :
+        habitat === "purple" || habitat === "green" ? "Oxygen boundary" : "Water column",
+      source: taxis === "prey" ? "rod-shaped bacteria" : solar ? "light and nutrients" : sulfur ? "sulfide" : "dissolved organics",
+      action: solar ? "Photosynthesizing" : sulfur ? "Oxidizing sulfide" : "Consuming organics"});
+  }
+  const forms = ["curve", "rod", "coccus", "coccus", "spiral"];
+  for (const [j, s] of groups.entries()) {
+    if (j < 5) {
+      s.form = forms[j];
+      s.r = [0.69, 1.55, 0.85, 0.74, 1.29][j];
+      s.taxis = s.benthic ? "fixed" : "passive";
+      s.speed = 0;
+    }
     s.bacterium = true;
     s.diet = [];
   }
@@ -36,14 +80,25 @@ const Community = (() => {
 
   function choose(rand) {
     const f = rand();
-    return f < 0.38 ? plankton : f < 0.63 ? recycler : f < 0.84 ? cyano : f < 0.92 ? ammonia : nitrite;
+    if (f < 0.46) return f < 0.14 ? plankton : f < 0.26 ? recycler : f < 0.36 ? cyano : f < 0.41 ? ammonia : nitrite;
+    return groups[5 + Math.floor((f - 0.46) / 0.54 * catalog.length)];
   }
 
   function processPatch(p, w, i, sunlight, dt) {
     const oxygen = w.o[i] / (w.o[i] + 0.13);
     const biomass = p.mass;
     let rate, flux;
-    if (p.s === cyano) {
+    if (p.s.taxis === "prey") {
+      rate = p.handling > 0 ? 1 : 0;
+    } else if (p.s.sulfur) {
+      const lightDriven = p.s.niche === "green";
+      const supply = lightDriven ? sunlight / (1 + 8 * w.o[i]) : oxygen;
+      rate = supply * w.sulfide[i] / (w.sulfide[i] + 0.012);
+      const oxidized = min(w.sulfide[i], dt * 0.12 * biomass * rate, lightDriven ? Infinity : w.o[i] / 2);
+      w.sulfide[i] -= oxidized;
+      if (!lightDriven) w.o[i] -= 2 * oxidized;
+      p.mass += w.fix(i, 0.22 * oxidized, 0);
+    } else if (p.s === cyano || p.s.solar) {
       rate = w.production(i, sunlight);
       flux = w.fix(i, dt * 0.1 * biomass * rate, 1.1);
       const loss = min(w.o[i], biomass * (1 - Math.exp(-dt * 0.008)));
@@ -72,7 +127,11 @@ const Community = (() => {
         p.substrate.mass -= released;
         w.carbon[i] += released;
       }
-      rate = oxygen * w.carbon[i] / (w.carbon[i] + 0.045);
+      const photo = p.s.niche === "purple" ? sunlight / (1 + 8 * w.o[i]) : 0;
+      rate = (oxygen + photo) * w.carbon[i] / (w.carbon[i] + 0.045);
+      const assimilated = w.carbon[i] * -Math.expm1(-dt * 0.06 * biomass * photo / (w.carbon[i] + 0.045));
+      w.carbon[i] -= assimilated;
+      p.mass += assimilated;
       flux = min(w.o[i], w.carbon[i] * -Math.expm1(-dt * 0.15 * biomass * oxygen / (w.carbon[i] + 0.045)));
       w.carbon[i] -= flux;
       w.o[i] -= 0.59 * flux;
@@ -85,6 +144,7 @@ const Community = (() => {
       w.eps[i] += secreted;
     }
     p.activity = rate > 0.04 ? (p.s === recycler && !p.substrate ? "Taking up organics" : p.s.action) : "Resource limited";
+    if (p.s.taxis === "prey") p.activity = p.handling > 0 ? "Processing prey" : "Searching for rods";
     p.rate = rate;
     p.growth = bounded(p.mass / 0.074 - 1);
     p.cells = Math.round(p.mass * 1e5 / 0.074);
@@ -93,7 +153,8 @@ const Community = (() => {
   function createBear(x, ground) {
     return {s: bear, r: bear.r, x, y: ground(x) - 0.58 * bear.r, a: 0, phase: 0, age: 0,
       activity: "Exploring the bed", energy: 0.76, meals: 0, direction: 1, stride: 0,
-      turn: 0, gut: 0, bite: 0, swim: 0, chase: null, ext: 1};
+      turn: 0, gut: 0, bite: 0, swim: 0, chase: null, ext: 1,
+      dormant: false, molt: 0, molts: 0, laid: 0, eggs: [], nextMolt: 2};
   }
 
   function forage(c, world, ground) {
@@ -118,11 +179,46 @@ const Community = (() => {
     const bed = ground(c.x);
     const i = world.water.cell(c.x, c.y);
     const available = min(1, world.water.o[i] / 0.38);
+    if (available < 0.12) c.dormant = true;
+    if (available > 0.6) c.dormant = false;
+    // One focal adult per section. Eggs are a separate resting stock;
+    // no hatchlings or free replacement adults are introduced.
+    for (const egg of c.eggs) {
+      egg.age += dt;
+      if (egg.age >= 90) world.water.pom[world.water.cell(egg.x, egg.y)] += egg.mass;
+    }
+    if (c.eggs.length && c.eggs[0].age >= 90) c.eggs = c.eggs.filter(egg => egg.age < 90);
+    if (c.dormant) {
+      c.swim = 0; c.chase = null; c.activity = "Low-oxygen dormancy";
+      return;
+    }
     const respiration = min(c.mass, world.water.o[i], 0.003 * dt * available);
     c.mass -= respiration;
     world.water.o[i] -= respiration;
     world.water.release(i, respiration);
     c.energy = bounded(c.energy + dt * (c.gut > 0 ? 0.018 : -0.0017));
+    if (!c.molt && !c.gut && c.meals >= c.nextMolt && c.mass > 1.58 && c.energy > 0.55) {
+      c.molt = 4;
+      c.chase = null;
+      world.record(c, "began molting");
+    }
+    if (c.molt) {
+      c.molt = max(0, c.molt - dt * available);
+      c.swim = 0; c.activity = "Molting";
+      if (!c.molt) {
+        c.molts++;
+        c.nextMolt = c.meals + 2;
+        c.mass -= 0.18;
+        world.water.pom[i] += 0.03;
+        for (let j = -1; j <= 1; j++) {
+          const x = c.x + 36 * j;
+          c.eggs.push({x, y: ground(x) - 16, age: 0, mass: 0.05});
+          c.laid++;
+        }
+        world.record(c, "shed its cuticle and laid three eggs");
+      }
+      return;
+    }
     if (c.gut || c.chase?.dead) c.chase = null;
     if (!c.gut && (!c.chase || world.tick % 15 === 0)) c.chase = forage(c, world, ground);
     const p = c.chase;

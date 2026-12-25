@@ -54,19 +54,24 @@ const CellLife = (() => {
   function ingest(c, prey, yieldC) {
     const big = !!prey.id;
     const size = big ? min(1, prey.r / c.r) : 0;
+    const groove = c.s.name === "Paramecium" || c.s.name === "P. bursaria";
     c.mealBags.push({
       name: prey.s.name, color: prey.s.color || "#ffe697", progress: 0,
       duration: big ? 5 + 8 * size : 3.9, yieldC, remaining: yieldC, big,
-      ph: 7.1, fused: false
+      ph: 7.1, fused: false, transit: groove ? 1 : 0
     });
     // Mouth recovery is separate from intracellular digestion.
-    c.gut = big ? 1.8 + 5.8 * size : c.s.grazer ? 0.43 : 0.74;
+    c.gut = big ? 1.8 + 5.8 * size : c.s.nano ? 0.28 : c.s.grazer ? 0.43 : 0.74;
   }
 
   function digest(c, dt, rate, w, i) {
     let assimilated = 0;
     for (let k = c.mealBags.length - 1; k >= 0; k--) {
       const bag = c.mealBags[k];
+      if (bag.transit > 0) {
+        bag.transit = max(0, bag.transit - dt * rate * c.motor * 3.4);
+        continue;
+      }
       const before = bag.progress;
       const step = dt * rate / (bag.duration * (1 + 6 * c.plasticArea / (c.r * c.r)));
       if (!c.mito) {
@@ -163,7 +168,7 @@ const CellLife = (() => {
       w.carbon[i] / (0.14 + w.carbon[i])) : 0;
     const food = digest(c, dt, rate, w, i);
     const work = s.speed ? min(2, Math.abs(c.swim) / s.speed) : c.intake ?
-      c.ext * min(1, c.motor) * (1 + 0.75 * c.intake.load) : 0;
+      c.ext * min(1, c.motor) * (1 + 0.75 * c.intake.load) * (c.zooids ? c.zooids / 3 : 1) : 0;
     const demand = dt * rate * (0.0033 + 0.0018 * work + 0.00045 * c.mealBags.length +
       (c.division || c.mate ? 0.002 : 0) + (c.pursuit ? 0.002 : 0) + (c.held ? 0.0025 : 0) +
       0.0008 * c.symbionts + 0.0006 * max(0, c.vigilance - 1));

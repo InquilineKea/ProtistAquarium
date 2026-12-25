@@ -26,6 +26,9 @@ struct Vertex {
     angle = 0.0;
     extent = 0.0;
     alpha *= camera.opacity;
+  } else if (position.z < 0.0) {
+    radius = -radius * 0.4;
+    extent = radius * 1.5;
   } else {
     radius *= 0.5;
   }
@@ -82,7 +85,7 @@ struct Vertex {
         data.set(p.phase < 2 ? [0.8, 1, 0.78, 0.31] : p.phase > 5 ? [1, 0.88, 0.65, 0.38] :
           [0.58, 0.94, 1, 0.4], 8 * i + 4);
       });
-      this.food = new Float32Array(this.foodLimit * 8);
+      this.food = new Float32Array(this.foodLimit * 16 * 8);
       this.instances = buffer(data.byteLength + this.food.byteLength, GPUBufferUsage.VERTEX);
       gpu.queue.writeBuffer(this.instances, 0, data);
       this.ready = true;
@@ -107,15 +110,22 @@ struct Vertex {
         }
         const dust = view.dust.length;
         let count = 0;
+        const point = {};
         for (const p of world.food) {
-          if ((p.s.bacterium && p.r * view.z > 6.5) || !view.visible(p, 8)) continue;
+          if ((p.points && p.r * view.z > 6.5) || !view.visible(p, 42)) continue;
           if (!this.colors.has(p.s)) {
             this.colors.set(p.s, p.s.color.slice(1).match(/../g).map(s => parseInt(s, 16) / 255));
           }
-          const j = count++ * 8;
-          food[j] = p.x; food[j + 1] = p.y; food[j + 2] = p.r; food[j + 3] = p.a;
-          food.set(this.colors.get(p.s), j + 4);
-          food[j + 7] = 0.74;
+          const rgb = this.colors.get(p.s);
+          const n = p.points ? world.micro.count : 1;
+          for (let k = 0; k < n; k++) {
+            if (p.points && !(p.live & (1 << k))) continue;
+            const q = p.points ? Microcosm.position(p, k, Pond.ground, point) : p;
+            const j = count++ * 8;
+            food[j] = q.x; food[j + 1] = q.y; food[j + 2] = p.points ? -p.r : p.r; food[j + 3] = q.a;
+            food[j + 4] = rgb[0]; food[j + 5] = rgb[1]; food[j + 6] = rgb[2];
+            food[j + 7] = p.r > 3 ? 0.48 : 0.8;
+          }
         }
         const opacity = (view.layer === "Natural" ? 1 : 0.45) * Math.min(1, 0.31 + world.sun * 0.81);
         device.queue.writeBuffer(this.camera, 0, new Float32Array([

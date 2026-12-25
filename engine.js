@@ -3,7 +3,7 @@
 // Classic scripts keep double-click launch working. The worker builds its own
 // water grid, never a second population or a second random-number stream.
 if (typeof document === "undefined") {
-  importScripts("multiscale.js", "limnology.js", "physiology.js", "community.js",
+  importScripts("multiscale.js", "limnology.js", "physiology.js", "community.js", "microcosm.js",
     "freshwater.js", "rotifers.js", "trophic.js", "pollution.js", "lifeCycles.js",
     "succession.js", "watershed.js", "strategies.js", "encounters.js", "pond.js", "gridGPU.js");
 }

@@ -348,15 +348,51 @@ const Specimens = (() => {
   }
 
   function microbe(g, s, rand) {
-    if (s.name === "Nitrospira") {
-      const p = path("M-90,0 Q-68,-72 -45,0 T0,0 T45,0 T90,0");
-      paint(g, p, null, "#f2deffcf", 26);
-      paint(g, p, null, "#8057aca8", 21);
-      paint(g, p, null, s.color, 6);
+    if (s.form === "spiral" || s.form === "magnet" || s.form === "curve") {
+      const spiral = s.form !== "curve";
+      const p = spiral ? path("M-90,0 Q-68,-72 -45,0 T0,0 T45,0 T90,0") : path("M-73,8 Q-8,-59 73,8");
+      paint(g, p, null, "#edffffcc", spiral ? 26 : 74);
+      paint(g, p, null, "#07242c", spiral ? 22 : 70);
+      paint(g, p, null, s.color + "bd", spiral ? 17 : 62);
+      if (s.form === "magnet") for (let i = -5; i <= 5; i++) {
+        paint(g, oval(i * 7, -34 * sin(i * 7 * PI / 45), 5.2), "#21192a", "#ffcd8c", 1.4);
+      }
       return;
     }
-    const blue = s.name === "Synechococcus";
-    const b = blue ? 68 : s.name === "Flavobacterium" ? 29 : 47;
+    if (s.form === "ribbon") {
+      const p = path("M-90,0 Q-68,-72 -45,0 T0,0 T45,0 T90,0");
+      paint(g, p, null, s.color + "bb", 17);
+      g.scale(1, -1); paint(g, p, null, "#fed29bb0", 8);
+      bubble(g, 83, 0, 23, s.color);
+      return;
+    }
+    if (s.form === "cluster") {
+      paint(g, oval(0, 0, 101, 71), s.color + "27", s.color + "80", 2);
+      for (let j = 0; j < 13; j++) {
+        const a = j * 2.4, r = sqrt(j / 12);
+        bubble(g, r * 77 * cos(a), r * 48 * sin(a), 15, s.color, "df");
+      }
+      return;
+    }
+    if (s.form === "beads" || s.form === "thread" || s.form === "sheath") {
+      const beads = s.form === "beads";
+      if (s.form === "sheath") paint(g, oval(0, 0, 109, 22), "#b4fff420", "#edffda9f", 2);
+      for (let j = -5; j <= 5; j++) {
+        const x = j * 18, y = (s.form === "sheath" ? 3 : 14) * sin(0.57 * j);
+        const heterocyst = s.name === "Anabaena" && j === 2;
+        paint(g, oval(x, y, heterocyst ? 13 : 10, beads ? 12 : 9),
+          heterocyst ? "#fff4bbcc" : s.color + "ad", "#ebfff7b2", 1.5);
+        if (s.sulfur || beads) bubble(g, x + 1, y - 1, 4 + 2 * rand(), "#fff7b9");
+      }
+      return;
+    }
+    const blue = s.form === "coccus";
+    const b = blue ? 79 : s.form === "rod" ? 29 : 45;
+    if (s.form === "stalk") {
+      line(g, -134, 0, -33, 0, s.color, 7);
+      bubble(g, -134, 0, 10, s.color);
+      g.translate(37, 0); g.scale(0.68, 0.78);
+    }
     const capsule = new Path2D();
     capsule.roundRect(-96, -b, 192, 2 * b, b);
     membrane(g, capsule, s.color, rand, 940);
@@ -457,6 +493,8 @@ const Specimens = (() => {
   function waterBear(g, c, t) {
     const rand = random(788), stride = c.stride || 0;
     if (c.direction < 0) g.scale(1, -1);
+    if (c.dormant) g.scale(0.71, 1.09);
+    if (c.molt > 0) paint(g, oval(0, 0, 111, 59), "#fff1bf19", "#ffebafab", 2.2);
     function legs(far) {
       g.save();
       if (far) g.globalAlpha *= 0.56;
@@ -507,7 +545,14 @@ const Specimens = (() => {
     paint(g, oval(98, 2, 4, 6 + pump), "#775938", "#fff0bc", 1.5);
   }
 
-  function fixedFeeder(g, s, rand) {
+  function branches(count, draw) {
+    for (let j = 0; j < count; j++) {
+      const f = 2 * j / (count - 1) - 1;
+      draw(49 - 37 * Math.abs(f), 76 * f, 0.68 * f, count > 3 ? 0.31 : 0.42);
+    }
+  }
+
+  function fixedFeeder(g, s, rand, count) {
     const col = s.color;
     if (s.suctor) {
       membrane(g, path("M-74,0 Q-41,-89 31,-60 Q85,-45 62,0 Q85,45 31,60 Q-41,89 -74,0Z"), col, rand);
@@ -524,12 +569,11 @@ const Specimens = (() => {
       for (let j = -10; j <= 10; j++) line(g, 32, j * 2.6, 102, j * 5.7, "#efffffab", 1.7);
       paint(g, oval(102, 0, 11, 57), null, col, 1.5);
     } else {
-      for (let j = -1; j <= 1; j++) {
-        const x = j ? 16 : 51, y = 62 * j;
+      branches(count, (x, y, angle, size) => {
         line(g, -97, 0, x, y, "#ddffffbb", 5);
-        g.save(); g.translate(x, y); g.rotate(j * 0.6); g.scale(0.42, 0.42);
+        g.save(); g.translate(x, y); g.rotate(angle); g.scale(size, size);
         bell(g, s, rand); g.restore();
-      }
+      });
     }
   }
 
@@ -569,7 +613,25 @@ const Specimens = (() => {
 
   function flagellate(g, s, rand) {
     const col = s.color;
+    if (s.nano && s.collar) {
+      const n = s.row ? 3 : 1;
+      for (let j = 0; j < n; j++) {
+        g.save();
+        g.translate(0, s.row ? (j - 1) * 58 : 0);
+        if (s.row) g.scale(0.63, 0.55);
+        membrane(g, oval(-26, 0, 63, 48), col, rand, 280);
+        nucleus(g, -33, -2, 24, 17, 0, "#feaf6b", rand);
+        for (let k = -9; k <= 9; k++) line(g, 21, k * 3, 109, k * 5, "#dcffffbc", 1.75);
+        paint(g, oval(109, 0, 11, 45), null, col, 2);
+        g.restore();
+      }
+      return;
+    }
     const shape = {
+      Spumella: "M83,-8 Q75,-61 1,-64 Q-99,-64 -79,20 Q-60,93 48,46 L86,15 L60,9Z",
+      Petalomonas: "M96,0 Q-25,-75 -91,3 Q-41,77 96,0Z",
+      Rhynchomonas: "M88,0 Q-32,-86 -82,5 Q-36,86 88,0Z",
+      Heteromita: "M88,4 C12,-112 -112,-40 -66,25 Q-6,104 88,4Z",
       Goniomonas: "M87,-3 Q58,-71 -26,-52 Q-90,-43 -75,40 Q-27,71 58,25 L46,4Z",
       Anisonema: "M94,0 Q55,-46 -19,-38 Q-100,-37 -88,4 Q-64,51 28,34 Q75,24 94,0Z",
       Bodo: "M79,-2 Q85,-61 -12,-52 Q-99,-39 -88,19 Q-41,100 79,-2Z",
@@ -611,7 +673,7 @@ const Specimens = (() => {
     }
     nucleus(g, -18, 2, 17, 12, -0.2, "#dfbd7a", rand);
     g.restore();
-    if (s.name === "Mallomonas") for (let i = 0; i < 24; i++) {
+    if (s.name === "Mallomonas" || s.scales) for (let i = 0; i < 24; i++) {
       const a = TAU * i / 24;
       line(g, 84 * cos(a), 55 * sin(a), 126 * cos(a) - 15, 93 * sin(a), col, 1.8);
     }
@@ -714,8 +776,8 @@ const Specimens = (() => {
     }
   }
 
-  function sprite(s, sharp) {
-    const key = s.name + sharp;
+  function sprite(s, sharp, count = 0) {
+    const key = s.name + sharp + count;
     if (cache.has(key)) return cache.get(key);
     const img = document.createElement("canvas");
     const span = s.rays ? 480 : s.suctor ? 380 : 300;
@@ -727,7 +789,7 @@ const Specimens = (() => {
     g.fillStyle = radial(g, 0, 0, 149, [[0, s.color + "45"], [0.65, s.color + "12"], [1, s.color + "00"]]);
     g.fillRect(-150, -150, 300, 300);
     if (s.bacterium) microbe(g, s, rand);
-    else if (s.rigid) fixedFeeder(g, s, rand);
+    else if (s.rigid) fixedFeeder(g, s, rand, count || 3);
     else if (s.shell || s.digestiveCyst || s.name === "Raphidiophrys") amoeboid(g, s, rand);
     else if (s.flags) flagellate(g, s, rand);
     else if (s.group.includes("diatom") && s.name !== "Navicula") diatom(g, s);
@@ -755,7 +817,15 @@ const Specimens = (() => {
       const turn = next === 0 ? c.bands.length * c.lag : 0;
       return c.bands[j] + (pos % 1) * (c.bands[next] + turn - c.bands[j]);
     }
-    if (s.flags) {
+    if (s.bacterium && s.speed && !s.benthic && !c.attached) {
+      g.beginPath(); g.moveTo(-90, 0);
+      for (let i = 1; i <= 26; i++) g.lineTo(-90 - i * 4, i * 0.72 * sin(beat - i * 0.42));
+      g.strokeStyle = col + "ad"; g.lineWidth = 2; g.stroke();
+    } else if (s.flags) {
+      if (s.snout) line(g, 69, 0, 129, 18 * sin(beat), "#ffda97", 13);
+      if (s.row) {
+        for (const side of [-1, 1]) line(g, 20, 58 * side, 146, side * 58 + 21 * sin(beat + side), col, 2);
+      }
       for (let j = 0; j < s.flags; j++) {
         const back = s.trailing && j === s.flags - 1;
         const base = s.collar ? 38 : 78;
@@ -789,11 +859,11 @@ const Specimens = (() => {
         bubble(g, 35 + (x - 35) * f, y * f, 6, c.held.s.color);
       }
     } else if (s.anchor && s.colony) {
-      for (const j of [-1, 0, 1]) {
-        g.save(); g.translate(j ? 16 : 51, j * 62); g.rotate(j * 0.6);
+      branches(c.zooids || 3, (x, y, angle, size) => {
+        g.save(); g.translate(x, y); g.rotate(angle); g.scale(size / 0.42, size / 0.42);
         for (let i = -12; i <= 12; i++) line(g, 31, 2.6 * i, 45, 3 * i + 5 * sin(beat + i * 0.37), col, 1);
         g.restore();
-      }
+      });
     } else if (s.colony && s.speed && s.name !== "Volvox") {
       for (let j = 0; j < 16; j++) {
         const a = j * TAU / 16;
@@ -806,7 +876,7 @@ const Specimens = (() => {
       }
     } else if (s.anchor) {
       g.beginPath();
-      for (let k = 0; k <= 74; k++) {
+      for (let k = 0; k <= 74 * (1 - (c.repair || 0)); k++) {
         const z = phase(k / 75), y = k * 2 - 74, sway = sin(z);
         g.moveTo(76, y);
         g.quadraticCurveTo(91, y + sway * 8, 101 + 9 * cos(z), y * 1.15 + sway * 13);
@@ -860,9 +930,10 @@ const Specimens = (() => {
       }
       if (s.neck) {
         const reach = 100 * (c.reach || 3 * c.r) / c.r;
-        const p = new Path2D(); p.moveTo(60, 0); p.bezierCurveTo(114, 57 * cos(t), reach * 0.8, -48 * sin(t), reach, 0);
+        const bend = 100 * (c.bend || 0) / c.r;
+        const p = new Path2D(); p.moveTo(60, 0); p.bezierCurveTo(114, 38 * cos(t), reach * 0.8, bend * 1.1, reach, bend);
         paint(g, p, null, col + "c9", 16); paint(g, p, null, "#093e5390", 10);
-        bubble(g, reach, 0, 18, col);
+        bubble(g, reach, bend, 22, col);
       }
     } else if (s.name === "Euglena" || s.name === "Chlamydomonas" || s.name === "Cryptomonas" || s.name === "Ceratium") {
       for (let j = 0; j < (s.name === "Euglena" ? 1 : 2); j++) {
@@ -894,6 +965,12 @@ const Specimens = (() => {
 
   function mealSite(c, j) {
     const f = c.mealBags[j].progress;
+    if (c.s.name === "Paramecium" || c.s.name === "P. bursaria") {
+      const phase = f * 5.1 + 0.92;
+      const d = c.mealBags[j].transit;
+      if (d) return {x: 32 + 48 * d, y: 16 + 19 * d};
+      return {x: 53 * cos(phase), y: (20 + (j % 3) * 3) * sin(phase)};
+    }
     return {x: c.s.anchor ? 55 - 92 * f : 63 - 121 * f,
       y: (j % 2 ? -1 : 1) * (8 + 10 * sin(f * PI))};
   }
@@ -953,9 +1030,15 @@ const Specimens = (() => {
   function body(g, c, sharp, t) {
     if (c.edge) {
       amoeba(g, c.s, random(912), t * 0.8, c.edge);
+      if (sharp) for (let j = 0; j < c.edge.length; j += 2) {
+        const a = j * TAU / c.edge.length, length = 93 * c.edge[j];
+        const f = (0.71 * j + c.beat * 0.022) % 1;
+        const d = 14 + (length - 14) * (c.edge[j] >= 0.91 ? f : 1 - f);
+        paint(g, oval(d * cos(a), d * sin(a), 3, 1.8, a), "#fff7bb9d");
+      }
       return;
     }
-    const {img, span} = sprite(c.s, sharp);
+    const {img, span} = sprite(c.s, sharp, c.zooids);
     g.drawImage(img, -span / 2, -span / 2, span, span);
   }
 
@@ -981,6 +1064,12 @@ const Specimens = (() => {
     if (c.cyst) { bubble(g, x, y, r * 0.67, s.color); return; }
     g.save(); g.translate(x, y); g.rotate(a);
     if (s.animal) {
+      if (c.eggs) for (const egg of c.eggs) {
+        const dx = egg.x - x, dy = egg.y - y;
+        const px = dx * cos(a) + dy * sin(a), py = dy * cos(a) - dx * sin(a);
+        bubble(g, px, py, 19, "#f6ca83");
+        for (let j = 0; j < 5; j++) bubble(g, px + 9 * cos(j * 2.4), py + 9 * sin(j * 2.4), 5, "#fff8ce");
+      }
       g.scale(r / 100, r / 100);
       if (s.rotifer) rotifer(g, c, t);
       else waterBear(g, c, t);
@@ -1024,7 +1113,12 @@ const Specimens = (() => {
         else g.translate(side * 68 * split, 0);
         g.scale(1 - 0.29 * split, 1 - 0.29 * split);
         g.globalAlpha *= 0.62 + 0.38 * split;
-        body(g, c, sharp, t);
+        if (s.name === "Arcella" && side > 0 && c.test < 1) {
+          g.save(); g.globalAlpha *= 0.26 + 0.74 * c.test;
+          body(g, c, sharp, t); g.restore();
+          g.beginPath(); g.arc(0, 0, 83, 0, c.test * TAU);
+          g.strokeStyle = "#ffde82"; g.lineWidth = 5; g.stroke();
+        } else body(g, c, sharp, t);
         if (screenR > 11) motion(g, s, t, c);
         g.restore();
       }
@@ -1040,6 +1134,10 @@ const Specimens = (() => {
       }
     }
     if (screenR > 9) organelles(g, c, screenR > 65);
+    if (c.grains) for (let j = 0; j < c.grains; j++) {
+      const a = j * TAU / 12;
+      paint(g, oval(87 + 28 * cos(a), 39 * sin(a), 8, 6, a), j % 2 ? "#dc974d" : "#986944", "#ffeeaf", 1.2);
+    }
     if (c.mate) {
       const side = c.id < c.mate.id ? -1 : 1;
       const offset = 10 + 39 * sin(PI * c.exchange);
@@ -1120,5 +1218,76 @@ const Specimens = (() => {
     g.restore();
   }
 
-  return {draw, radial, line, oval, paint, plastic, plasticBody, mealSite, waterSite};
+  function cohort(g, p, t, z, skip = -1) {
+    const sample = {}, simple = p.r * z <= 6.5;
+    if (simple) g.beginPath();
+    for (let k = 0; k < p.points.length / Microcosm.stride; k++) {
+      if (k === skip || !(p.live & (1 << k))) continue;
+      const q = Microcosm.position(p, k, Pond.ground, sample);
+      if (simple) {
+        const dx = 0.6 * q.r * cos(q.a), dy = 0.6 * q.r * sin(q.a);
+        g.moveTo(q.x - dx, q.y - dy); g.lineTo(q.x + dx, q.y + dy);
+      } else draw(g, q, t, z);
+    }
+    if (simple) {
+      g.strokeStyle = p.s.color + (p.r > 3 ? "7a" : "cc");
+      g.lineWidth = 0.8 * p.r;
+      g.stroke();
+    }
+  }
+
+  function mat(g, world, left, right, z) {
+    const w = world.water;
+    for (let j = Math.max(1, Math.floor(left / w.dx) - 1); j <= Math.min(w.nx - 2, Math.ceil(right / w.dx)); j++) {
+      const col = world.micro.columns[j], i = col.sediment;
+      const gel = w.eps[i], film = w.biofilm[i], rand = random(7811 * j);
+      const height = Math.min(48, 4 + 64 * film + 107 * gel) * (1 - col.scar * 0.65);
+      const color = w.o[i] < 0.07 ? "#b77592" : col.green > 0.25 ? "#acda64" : "#58be86";
+      const x = col.x, y = Pond.ground(x);
+      if (gel + film > 0.004) {
+        const profile = new Path2D();
+        profile.moveTo(x - 16, Pond.ground(x - 16) + 2);
+        for (let k = -16; k <= 16; k += 2) {
+          const envelope = Math.max(0, 1 - k * k / 257);
+          const top = Pond.ground(x + k) - (0.6 + 0.46 * rand()) * height * envelope;
+          profile.lineTo(x + k, top);
+        }
+        profile.lineTo(x + 16, Pond.ground(x + 16) + 2);
+        for (let k = 16; k >= -16; k -= 4) profile.lineTo(x + k, Pond.ground(x + k) + 4);
+        profile.closePath();
+        const gelColor = g.createLinearGradient(0, y - height, 0, y + 5);
+        gelColor.addColorStop(0, "#caf59747"); gelColor.addColorStop(0.6, color + "71");
+        gelColor.addColorStop(1, "#2c342c9e");
+        paint(g, profile, gelColor, color + "42", 0.57);
+      }
+      if (z < 0.68) continue;
+      const n = Math.min(45, Math.round(film * 145));
+      g.beginPath();
+      for (let k = 0; k < n; k++) {
+        const px = x + 22 * (rand() - 0.5), py = Pond.ground(px) - height * rand();
+        g.moveTo(px, py); g.lineTo(px + 2 * rand() - 1, py - 1.8);
+      }
+      g.lineWidth = 1.12; g.strokeStyle = color + "d0"; g.stroke();
+      if (z > 1.4) {
+        const gravel = random(1799 * j);
+        for (let k = 0; k < col.grains; k++) {
+          const px = x + 21 * (gravel() - 0.5);
+          paint(g, oval(px, Pond.ground(px) - gravel() * 4, 1.7, 1.1, gravel() * PI), "#edc780a4", "#fae0be9e", 0.24);
+        }
+      }
+    }
+  }
+
+  function surface(g, w, point) {
+    const i = point.i, stock = w.biofilm[i];
+    if (stock < 0.001 || !w.open[i]) return;
+    const rand = random(i), size = Math.min(14, 4 + 125 * (stock + w.eps[i]));
+    paint(g, oval(point.x, point.y, size, size * 0.66), "#83d7a12a", "#cedc7957", 0.55);
+    for (let j = 0; j < Math.min(18, stock * 210); j++) {
+      const a = rand() * TAU, r = size * sqrt(rand());
+      paint(g, oval(point.x + cos(a) * r, point.y + sin(a) * r * 0.66, 1.3, 0.51, a), "#f3e685bd");
+    }
+  }
+
+  return {draw, radial, line, oval, paint, plastic, plasticBody, mealSite, waterSite, cohort, mat, surface};
 })();

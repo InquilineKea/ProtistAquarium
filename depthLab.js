@@ -60,6 +60,7 @@ function depthLab({volume, current, choose, $, open, close, detail, row, icon, c
       `Preparing section ${layers.length + 1} / ${size}`;
     $("volumeCounts").innerHTML = row("Protists", fmt(total(a => a.cells.length))) +
       row("Bacterial patches", fmt(total(a => a.food.reduce((n, p) => n + Number(!!p.s.bacterium), 0)))) +
+      row("Bacterial samples", fmt(total(a => a.food.reduce((n, p) => n + (p.samples || 0), 0)))) +
       row("Plastic pieces", `${fmt(total(a => a.pollution.particles.length))} / ${fmt(w.pollution.limit * size)}`);
     project();
     if (size === 1) return;

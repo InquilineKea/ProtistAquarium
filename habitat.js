@@ -257,7 +257,7 @@ const Habitat = (() => {
     }
 
     constrain() {
-      this.mag = clamp(this.mag, Math.max(this.width / W, this.height / H) / this.base, 5.5);
+      this.mag = clamp(this.mag, Math.max(this.width / W, this.height / H) / this.base, 32);
       this.z = this.mag * this.base;
       const rx = this.width / (2 * this.z), ry = this.height / (2 * this.z);
       this.cx = clamp(this.cx, rx, W - rx);
@@ -375,9 +375,13 @@ const Habitat = (() => {
         g.beginPath(); g.arc(x, y, p.r, 0, TAU); g.fill();
       }
       for (const plant of world.plants) {
-        if (plant.x > this.x0 - 300 && plant.x < this.x1 + 300) drawPlant(g, plant, w, t, z);
+        if (plant.x > this.x0 - 300 && plant.x < this.x1 + 300) {
+          drawPlant(g, plant, w, t, z);
+          if (z > 0.9) for (const pt of plant.points) if (this.visible(pt, 15)) Specimens.surface(g, w, pt);
+        }
       }
       if (this.y1 > 880) g.drawImage(this.bed, 0, 880);
+      if (this.y1 > 820) Specimens.mat(g, world, this.x0, this.x1, z);
       for (const l of world.basin.leaves) if (this.visible(l, 135)) litter(g, l);
       if (this.layer === "Natural" && world.climate.silt > 0.07) {
         g.fillStyle = `rgba(147,117,64,${world.climate.silt * 0.4})`;
@@ -407,9 +411,9 @@ const Habitat = (() => {
         g.restore();
       }
       for (const p of world.food) {
-        if (!this.visible(p, 8)) continue;
-        if (p.s.bacterium && p.r * z > 6.5) {
-          Specimens.draw(g, p, t, z);
+        if (!this.visible(p, 42)) continue;
+        if (p.points) {
+          if (!batched || p.r * z > 6.5) Specimens.cohort(g, p, t, z);
           continue;
         }
         if (batched) continue;
@@ -419,7 +423,10 @@ const Habitat = (() => {
       }
       const visible = [];
       for (const c of [...world.individuals(), world.tardigrade]) {
-        if (!this.visible(c, c.s.anchor ? 380 : c.r * (c.s.neck ? 5 : 2.5))) continue;
+        if (!this.visible(c, c.s.anchor ? 380 : c.r * (c.s.neck ? 5 : 2.5))) {
+          if (c.eggs?.some(e => this.visible(e, 21))) Specimens.draw(g, c, t, z);
+          continue;
+        }
         visible.push(c);
         if (!c.carrier) Specimens.draw(g, c, t, z);
       }

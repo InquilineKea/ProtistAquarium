@@ -4,7 +4,8 @@
   const $ = id => document.getElementById(id);
   const canvas = $("pond"), panel = $("panel"), content = $("content");
   const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
-  const requested = Number(new URLSearchParams(location.search).get("sections"));
+  const params = new URLSearchParams(location.search);
+  const requested = Number(params.get("sections"));
   const volume = new PondVolume.Volume(PondVolume.modes.includes(requested) ? requested : 1);
   const view = new Habitat(canvas);
   let world = volume.layers[0];
@@ -22,6 +23,7 @@
   let following = false, speed = 1, paused = false, dirty = true, timer, lastFeed = -1;
   let foodType = "mixed";
   let watched = null, sampleIndex = 0;
+  let specimen = -1;
   let cellTrace = [];
   const engine = new PondEngine.Engine(world, () => queueMicrotask(engineChanged));
   const invalidate = () => engine.invalidate();
@@ -83,6 +85,7 @@
     panel.classList.remove("microscope");
     panel.classList.toggle("lab", ["web", "waterLab", "atlas", "depth"].includes(name));
     $("depth").setAttribute("aria-expanded", String(name === "depth"));
+    $("microLab").setAttribute("aria-expanded", String(name === "microLab"));
     $("atlas").setAttribute("aria-expanded", String(name === "atlas"));
     page = name;
     if (page !== "watch") watched = null;
@@ -107,6 +110,7 @@
     panel.hidden = true;
     $("atlas").setAttribute("aria-expanded", "false");
     $("depth").setAttribute("aria-expanded", "false");
+    $("microLab").setAttribute("aria-expanded", "false");
     panel.classList.remove("microscope");
     selected = page = watched = null;
     following = false;
@@ -120,7 +124,8 @@
   }
 
   function centerOn(c) {
-    const point = c.plant ? c.points[Math.floor(c.points.length / 2)] : c;
+    const point = c.plant ? c.points[Math.floor(c.points.length / 2)] :
+      c === selected && c.s.bacterium && specimen >= 0 ? Microcosm.position(c, specimen, ground, {}) : c;
     view.cx = point.x + (hasPanel() && !mobile() ? Math.min(197, view.width * 0.21) / view.z : 0);
     view.cy = point.y + (hasPanel() && mobile() ? panel.offsetHeight * 0.45 / view.z : 0);
     view.constrain(); dirty = true;
@@ -228,7 +233,7 @@
     content.scrollTop = saved.scroll || 0;
   }
 
-  function detail(c, s, locate = false, back = () => guide()) {
+  function detail(c, s, locate = false, back = () => guide(), k = -1) {
     if (c && c.section != null && c.section !== world.section) {
       chooseSection(c.section);
       back = depth.show;
@@ -236,6 +241,7 @@
     setMode("inspect");
     if (selected !== c) cellTrace = [];
     selected = c;
+    specimen = c && s.bacterium ? (k < 0 ? 31 - Math.clz32(c.live) : k) : -1;
     const eats = s.diet?.map(name => name === "Bacteria" ? "bacteria" : name) || [];
     if (s.filmGrazer) eats.push("biofilm");
     if (s.leafGrazer) eats.push("leaf film");
@@ -255,6 +261,8 @@
             <button id="pulse">Stir</button>
             <button id="freeze"></button>
           </div>
+          <div class="lensOnly">${Microscopy.controls()}</div>
+          ${s.habituates ? '<button class="wide lensOnly" id="injure">Injure oral crown</button>' : ""}
           ${c?.mito ? `<div class="lensOnly" id="cellTools">
             <div class="split labButtons">
               ${c.vacuoles && !s.colony && !s.contractile ? '<button id="organelleLabels" aria-pressed="true">Labels</button>' : ""}
@@ -264,7 +272,7 @@
           </div>` : ""}
           <p class="lensOnly muted">${s.rotifer ? "Watch the beating crown, paired jaws and food moving through the gut." :
             s.animal ? "Animal-aligned view. Watch the clawed legs and pumping pharynx." :
-            s.bacterium ? "Each marker stands for a patch of bacteria. This view shows a representative cell." :
+            s.bacterium ? "This view centers one moving sample from a shared bacterial patch." :
             "Cell-aligned view. Pink rims mark fused food vacuoles. Organelle positions are schematic."} Arrows show the local current.</p>` : ""}
       </div>
       <div id="readings">
@@ -294,6 +302,7 @@
       <p>Energy source: ${eats.join(", ")}.${enemies.length ? "<br>Prey of: " + enemies.join(", ") + "." : ""}</p>
       <div id="local"></div></div>`, back);
     $("actualMeals").onclick = () => lab.web(s.name);
+    if (cellular) Microscopy.bind(() => { dirty = true; });
     if ($("organelleLabels")) $("organelleLabels").onclick = () => {
       const btn = $("organelleLabels");
       btn.setAttribute("aria-pressed", String(btn.getAttribute("aria-pressed") !== "true"));
@@ -335,6 +344,12 @@
         dirty = true;
       };
       $("freeze").onclick = pause;
+      if ($("injure")) $("injure").onclick = () => {
+        if (!selected || selected.dead || selected.repair) return;
+        invalidate();
+        world.injure(selected);
+        dirty = true;
+      };
       if ($("tap")) $("tap").onclick = () => {
         invalidate();
         if (!selected || selected.dead) return;
@@ -355,7 +370,7 @@
       };
     } else portrait($("portrait"), s, 226, 127);
     $("track").onclick = () => {
-      if (!selected || selected.dead) {
+      if (!selected || selected.dead || sampleLost()) {
         const other = find(s);
         if (!other) { toast("No living example. Use Add life."); return; }
         detail(other, s, true, back);
@@ -363,14 +378,14 @@
       following = !following;
       if (following) {
         if (panel.classList.contains("microscope")) $("lensButton").click();
-        view.mag = s.animal ? 1.1 : s.bacterium ? 5.5 : Math.max(view.mag, 1.43); view.constrain();
+        view.mag = s.animal ? 1.1 : s.bacterium ? 14 : s.nano ? 9 : Math.max(view.mag, 1.43); view.constrain();
         centerOn(selected);
       }
       updateDetail();
     };
     updateDetail();
     if (c && (locate || mobile() || view.screen(c.x, c.y).x > view.width - 406)) {
-      if (locate) view.mag = s.animal ? 1.1 : s.bacterium ? 5.5 : Math.max(1.25, view.mag);
+      if (locate) view.mag = s.animal ? 1.1 : s.bacterium ? 14 : s.nano ? 9 : Math.max(1.25, view.mag);
       view.constrain();
       centerOn(c);
     }
@@ -441,20 +456,34 @@
 
   function cellReadings(c) {
     if (c.s === bear) return lifeReadings(c) + meter("Energy reserves", c.energy, "#efcf94") +
-      row("Water bears in pond", "1") + row("Meals", c.meals) + row("Walking speed", `${c.swim.toFixed(1)} &micro;m/s`);
+      row("Water bears in pond", "1") + row("Meals", c.meals) + row("Walking speed", `${c.swim.toFixed(1)} &micro;m/s`) +
+      row("Molts / deposited eggs", `${c.molts} / ${c.laid}`) + row("Dormant", c.dormant ? "Yes" : "No");
     if (c.s.bacterium) return meter("Metabolic activity", c.rate, c.s.color) +
-      row("Cells represented", c.cells.toLocaleString()) +
+      row("Sample / remaining", `${specimen + 1} / ${c.samples} left`) + row("Patch biomass", `${c.mass.toFixed(4)} C`) +
+      row("Estimated cells", c.cells.toLocaleString("en")) +
+      row("Motion", c.s.taxis) + row("Swim / glide", `${c.swim.toFixed(1)} &micro;m/s`) +
+      row("Tumbles", c.tumbles) +
       row("Habitat", c.attached ? "Biofilm" : c.substrate && !c.substrate.dead ? "Organic particle" : "Suspended") +
       row("Patches in pond", world.food.filter(p => p.s === c.s).length);
     let html = meter("Energy reserves", c.energy / 1.24, "#bdf492") + meter("ATP availability", c.atp, "#85dedc");
     html += lifeReadings(c);
+    if (c.s.name === "Difflugia") html += row("Daughter shell", `${c.grains} / 12 grains`) + row("Inherited grains", c.shell);
+    if (c.zooids) html += row("Feeding branches", `${c.zooids} / 5`);
+    if (c.s.diatom) html += row("Valve size", pct(c.valve));
+    if (c.s.name === "Arcella" && c.division) html += meter("New test", c.test, "#ffd58d");
+    if (c.s.brooding) html += row("Steering bias", `${(c.bias * 100).toFixed(1)}%`);
+    if (c.s.contractile || c.s.name === "Vorticella") html += row("Relayed contractions", c.relayed);
+    if (c.s.neck) html += row("Tip offset", `${Math.hypot(c.reach || c.r, c.bend).toFixed(1)} &micro;m`);
     if (c.division && !c.s.brooding) html += meter("Division", c.division, "#e3baff");
     if (c.dispersal) html += row("Life stage", "Telotroch");
     else if ((c.s.anchor && !c.s.rigid) || c.s.contractile) html += row("Extension", pct(c.ext));
     if (c.held) html += meter(`Feeding on ${c.held.s.name}`, c.drain, c.s.color);
     if (c.s.trichocysts) html += meter("Trichocysts ready", c.defense, "#a8eaff");
     if (c.s.inducible) html += meter("Raft defense", c.armor, "#d2f58a");
-    if (c.s.habituates) html += meter("Habituation", c.habituation, "#9fdfff");
+    if (c.s.habituates) {
+      html += meter("Habituation", c.habituation, "#9fdfff") + meter("Oral crown", 1 - c.repair, "#94fcb7");
+      $("injure").disabled = c.repair > 0;
+    }
     if (c.s.filmGrazer) html += row("EPS scraped", `${(c.scraped || 0).toFixed(3)} C`);
     if (c.s.host) html += row("Partner biomass", `${c.partnerC.toFixed(3)} C`) +
       row("Partner sugar", `${c.partnerSugar.toFixed(4)} C/s`);
@@ -470,9 +499,9 @@
 
   function drawLens() {
     if (page === "watch") { Optics.encounter($("lens"), world, watched); return; }
-    if (page !== "detail" || !selected || selected.plant || selected.dead) return;
+    if (page !== "detail" || !selected || selected.plant || selected.dead || sampleLost()) return;
     Optics.lens($("lens"), world, selected, panel.classList.contains("microscope"), $("vectors").getAttribute("aria-pressed") === "true",
-      $("organelleLabels")?.getAttribute("aria-pressed") === "true");
+      $("organelleLabels")?.getAttribute("aria-pressed") === "true", specimen);
   }
 
   function cellScope(c) {
@@ -506,9 +535,13 @@
     $("cellStats").innerHTML = html;
   }
 
+  function sampleLost() {
+    return specimen >= 0 && selected && !(selected.live & (1 << specimen));
+  }
+
   function updateDetail() {
     const c = selected;
-    const inactive = !c || c.dead;
+    const inactive = !c || c.dead || sampleLost();
     if ($("cellLab")) {
       $("cellLab").hidden = $("cellTools").hidden = inactive;
       if (!inactive && panel.classList.contains("microscope")) cellScope(c);
@@ -526,7 +559,7 @@
     }
     if (inactive) {
       following = false;
-      $("individual").innerHTML = `<p>${c ? c.fate : "Not currently in the pond."}</p>`;
+      $("individual").innerHTML = `<p>${sampleLost() ? "This sample was grazed." : c ? c.fate : "Not currently in the pond."}</p>`;
       $("track").textContent = "Find another";
       $("local").replaceChildren();
       return;
@@ -1069,7 +1102,7 @@
         `<span style="color:${color}">${label} <b>${latest[key]}</b></span>`).join("");
       $("rates").innerHTML = `<h3>Last ${latest.time - start.time} seconds</h3>` +
         row("Protist births / other deaths", `${latest.born - start.born} / ${latest.lost - start.lost}`) +
-        row("Protists eaten", latest.hunted - start.hunted) + row("Patches eaten", latest.filtered - start.filtered) +
+        row("Protists eaten", latest.hunted - start.hunted) + row("Filter / grazer meals", latest.filtered - start.filtered) +
         row("Debris scavenged", latest.scavenged - start.scavenged) +
         row("Rotifers eaten", latest.rotifersEaten - start.rotifersEaten) +
         `<h3>Living rotifers</h3>` + rotifers.kinds.map(s => row(s.name, world.abundance(s))).join("") +
@@ -1093,6 +1126,7 @@
   function help() {
     open("How to explore", "help", `
       <h3>Under the lens</h3>
+      <p>Press B for the Micro lab. Follow a flagellate, add a carbon plume or stir a microbial mat. Change illumination and focus to reveal different planes. Zoom the pond up to 32&times; to inspect bacteria directly.</p>
       <p>Press D for the Depth lab. Start a multi-section pond, pulse dye and follow a swimmer between sections. The full volume trades playback speed for scale.</p>
       <p>Press P to add a local runoff plume or microplastics. Try releasing plastic beside a Brachionus in the microscope. Press W to see actual meals, including plastic carried from prey to predators.</p>
       <p>Try Ciliate conjugation, Diatom parasite or Colony nursery in Encounters. Environment &gt; Seasons &amp; pond states shows changing algal biomass and lets you compare two sediment histories.</p>
@@ -1126,12 +1160,17 @@
         choice = c;
       }
     }
-    if (choice) return choice;
     if (view.z > 1.55) {
+      let near = Infinity, patch;
+      const hit = {};
       for (const p of world.food) {
-        if (p.s.bacterium && Math.hypot(p.x - q.x, p.y - q.y) < Math.max(9 / view.z, p.r * 1.4)) return p;
+        if (!p.points || Math.abs(p.x - q.x) > 44 || Math.abs(p.y - q.y) > 44) continue;
+        const d = Microcosm.closest(p, q.x, q.y, ground, hit);
+        if (d < near && d < Math.max(8 / view.z, p.r) ** 2) { patch = p; near = d; }
       }
+      if (patch && (!choice || view.z > 6 && best > 0.8)) return patch;
     }
+    if (choice) return choice;
     for (const p of world.plants) {
       if (Math.abs(p.x - q.x) > 264) continue;
       if (p.s === flora.Duckweed && Math.abs(p.x - q.x) < 180 && q.y < 48) return p;
@@ -1249,7 +1288,11 @@
     const p = {x: e.clientX, y: e.clientY};
     if (drag && !drag.active && mode === "inspect") {
       const c = pick(p);
-      if (c) detail(c, c.s); else close();
+      if (c?.s.bacterium) {
+        const q = view.world(p.x, p.y), hit = {};
+        Microcosm.closest(c, q.x, q.y, ground, hit);
+        detail(c, c.s, false, undefined, hit.index);
+      } else if (c) detail(c, c.s); else close();
     } else if (drag && !drag.pan && e.pointerType === "touch" && (!drag.active || mode === "add")) {
       interact(p, 0, 0, true);
     }
@@ -1268,11 +1311,12 @@
     if (btn.dataset.mode === "add") { setMode("inspect"); guide(true); }
     else setMode(btn.dataset.mode);
   };
-  let lab, atlas;
+  let lab, atlas, micro;
   function chooseSection(index) {
     world = volume.layers[index];
     lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters, invalidate});
     atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab, invalidate});
+    micro = microLab({world, view, $, panel, open, detail, pause, paused: () => paused, redraw: () => { dirty = true; }, toast, invalidate, row});
     if (volume.size > 1) $("sectionLabel").textContent = `Z${index + 1} / ${volume.size}`;
     hover = null;
     dirty = true;
@@ -1280,6 +1324,7 @@
   chooseSection(0);
   const depth = depthLab({volume, current: () => world, choose: chooseSection, $, open, close, detail, row, icon, clock, changeLayer, invalidate, encounters});
   $("depth").onclick = () => toggle("depth", depth.show);
+  $("microLab").onclick = () => toggle("microLab", micro.show);
   $("atlas").onclick = () => toggle("atlas", () => atlas.show());
   $("web").onclick = () => toggle("web", () => lab.web());
   $("waterLab").onclick = () => toggle("waterLab", lab.quality);
@@ -1339,7 +1384,7 @@
     }
     if (e.target.matches("input, select")) return;
     if (e.key === " " && !e.repeat) { e.preventDefault(); pause(); }
-    const name = {g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
+    const name = {b: "microLab", g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
     if (name) $(name).click();
     if (/^[1-4]$/.test(e.key)) document.querySelectorAll("[data-mode]")[Number(e.key) - 1].click();
     if (e.key.startsWith("Arrow")) {
@@ -1356,8 +1401,9 @@
     atlas.indicator();
     if (page === "atlas") atlas.update();
     if (page === "depth") depth.update();
+    if (page === "microLab") micro.update();
     $("mag").innerHTML = view.mag.toFixed(1) + "&times;";
-    const unit = [10, 20, 50, 100, 200, 500, 1000].filter(v => v * view.z <= 118).pop() || 10;
+    const unit = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].filter(v => v * view.z <= 118).pop() || 1;
     $("ruler").style.width = (unit * view.z) + "px";
     $("scaleName").innerHTML = unit + " &micro;m";
     if (page === "detail") updateDetail();
@@ -1419,11 +1465,14 @@
       if (following && selected && !selected.dead) centerOn(selected);
       if ((dirty && !following) || now - lastUI > 240 || paused) { instruments(); lastUI = now; }
       view.draw(world, selected, hover, pointer, mode);
+      if (page === "microLab") micro.draw();
       drawLens();
       dirty = false;
     }
     requestAnimationFrame(frame);
   }
+  if (params.get("paused") === "1") pause();
+  if (volume.size === 1 && params.get("lab") === "micro") micro.show();
   instruments();
   frame(last);
 })();

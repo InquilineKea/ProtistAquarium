@@ -4,6 +4,7 @@ const Pond = (() => {
   const lake = typeof module === "undefined" ? Limnology : require("./limnology.js");
   const life = typeof module === "undefined" ? CellLife : require("./physiology.js");
   const community = typeof module === "undefined" ? Community : require("./community.js");
+  const micro = typeof module === "undefined" ? Microcosm : require("./microcosm.js");
   const behavior = typeof module === "undefined" ? Strategies : require("./strategies.js");
   const expand = typeof module === "undefined" ? freshwater : require("./freshwater.js");
   const contacts = typeof module === "undefined" ? Encounters : require("./encounters.js");
@@ -126,13 +127,14 @@ const Pond = (() => {
     basin.seed(s);
     s.diatom = !!s.photo && /diatom/i.test(s.group);
     s.green = !!s.photo && /green alga|desmid/i.test(s.group);
-    s.habitat = s.parasite ? "Diatom hosts" : s.anchor ? "Attached" : s.bottom ? "Bed" : s.oxygenBand ? "Oxygen boundary" :
+    s.habitat = s.nano ? "Nanograzers" : s.parasite ? "Diatom hosts" : s.anchor ? "Attached" : s.bottom ? "Bed" : s.oxygenBand ? "Oxygen boundary" :
       s.photo && !s.sink ? "Sunlit water" : "Water column";
     s.filmGrazer = !!(s.bottom && s.diet.includes("Bacteria"));
     s.leafGrazer = !!(s.woodland || s.filmGrazer || s.grazer);
     s.filtersPOM = s.diet.includes("Fine detritus");
   }
   function eats(s, prey) {
+    if (s.nano && prey.bacterium && prey.r > 2.6) return false;
     return s.diet.includes(prey.bacterium ? "Bacteria" : prey.name);
   }
 
@@ -283,7 +285,7 @@ const Pond = (() => {
     pump(c) {
       if (!c.intake || c.dead || c.dispersal || c.ext <= 0.85 || c.heldBy || c.stun > 0) return;
       const m = c.r * 0.76, ux = cos(c.a), uy = sin(c.a);
-      const strength = (c.s.pump ?? 71) * c.motor;
+      const strength = (c.s.pump ?? 71) * c.motor * (c.zooids ? c.zooids / 3 : 1);
       this.impulse(c.x + m * ux, c.y + m * uy, -ux * strength, -uy * strength, c.r + 51);
     }
 
@@ -391,6 +393,7 @@ const Pond = (() => {
       this.section = section;
       this.limits = dense ? {...limits, patches: 8400, food: 11200, patchGrowth: 9600, plastic: 4200} : limits;
       this.basin = new basin.Basin(this, ground, lake);
+      this.micro = new micro.Bed(this.water, random(seed ^ 0x35ef19), ground, dense);
       this.pollution = new pollution.Load(this, random(seed ^ 0x42dc1a), ground, lake);
       this.plants = vegetation();
       this.tardigrade = community.createBear(1650, ground);
@@ -458,7 +461,7 @@ const Pond = (() => {
         x = east ? basin.position(s, this.rand) : 96 + this.rand() * (W / 2 - 192);
         const base = ground(x);
         y = s.oxygenBand || s.glide ? base - s.r - 25 : s.woodland ? base - 60 - this.rand() * 310 :
-          s.anchor || s.bottom ? base - (65 + this.rand() * 190) :
+          (s.nano && s.bottom || s.name === "Difflugia") ? base - s.r - 5 : s.anchor || s.bottom ? base - (65 + this.rand() * 190) :
           97 + this.rand() * (base - 205) * (s.habitat === "Sunlit water" ? 0.62 : 1);
         if (!this.section && !this.tick && Math.abs(x - 3000) < 797 && y > 1190 && s.r > 10) continue;
         if (this.cells.every(c => (c.x - x) ** 2 + (c.y - y) ** 2 > ((c.r + s.r) * 1.18) ** 2)) break;
@@ -494,6 +497,9 @@ const Pond = (() => {
         matingType: undefined, readyAt: undefined, exchanges: undefined, load: undefined,
         withdraw: undefined, eggAge: undefined, eggSpines: undefined, exposure: undefined,
         spines: undefined, crown: undefined, parent: undefined, since: undefined,
+        quarry: s.nano ? {} : null, bend: 0, signalAt: 0, refractory: 0, relayed: 0,
+        grains: 0, shell: 0, nextGrain: 0, zooids: s.name === "Epistylis" ? 2 : 0,
+        repair: 0, valve: 1, test: 0, bias: 0,
         clearance: s.bottom ? Math.max(r, base - y) : 0
       };
       life.initialize(c);
@@ -541,7 +547,10 @@ const Pond = (() => {
       const p = {x, y, u: 0, v: 0, s, r: s.r, a: phase, phase, age: 0, rate: 0, growth: 0,
         activity: "Drifting", attached: false, life: (detritus ? 10 : s.benthic ? 130 : 65) * (0.6 + this.rand())};
       p.mass = internalMass ?? (detritus ? 0.16 : 0.074);
-      if (!detritus) p.cells = Math.round(p.mass * 1e5 / 0.074);
+      if (!detritus) {
+        p.cells = Math.round(p.mass * 1e5 / 0.074);
+        micro.seed(p, this.micro.count, this.micro.rand, ground, W);
+      }
       if (internalMass === undefined) lake.input(this, source, p.mass);
       this.food.push(p);
       return p;
@@ -561,6 +570,16 @@ const Pond = (() => {
         this.particle(x + d * cos(a), y + d * sin(a), j % 7 === 0, microbes[j % 3]);
       }
       this.ripple(x, y, "#ffe192", 86);
+    }
+
+    plume(x, y) {
+      // Dissolved organic matter is food, not a decorative tracer.
+      const w = this.water;
+      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+        w.carbon[w.cell(x + j * DX, y + k * DX)] += (j ? 1 : 2) * (k ? 1 : 2) / 8;
+      }
+      lake.input(this, "organic plume", 2);
+      this.ripple(x, y, "#ffd887", 54);
     }
 
     flake(x, y, mass = 2) {
@@ -590,7 +609,8 @@ const Pond = (() => {
         this.particle(x, y, true);
       } else if (name === "Bacteria") {
         if (this.food.length > this.limits.food - 24) return false;
-        for (let j = 0; j < 24; j++) this.particle(x + 37 * (this.rand() - 0.5), y + 37 * (this.rand() - 0.5));
+        for (let j = 0; j < 24; j++) this.particle(x + 37 * (this.rand() - 0.5), y + 37 * (this.rand() - 0.5),
+          false, c.s.nano && j % 2 ? microbes[5] : microbes[0]);
       } else {
         if (!types[name].rotifer && this.cells.length >= limits.cells) return false;
         if (!this.add(name, x, y, 0.78, c.a + Math.PI)) return false;
@@ -610,8 +630,12 @@ const Pond = (() => {
       const w = this.water;
       for (const i of w.wet) { oxygen += w.o[i]; carbon += w.carbon[i]; }
       const patches = Object.fromEntries(microbes.map(s => [s.name, 0]));
-      for (const p of this.food) if (p.s.bacterium && !p.dead) patches[p.s.name]++;
-      this.history.push({time: this.time, producers, predators, patches, grazers: this.cells.length - producers - predators,
+      let samples = 0;
+      for (const p of this.food) if (p.s.bacterium && !p.dead) {
+        patches[p.s.name]++;
+        samples += p.samples;
+      }
+      this.history.push({time: this.time, producers, predators, patches, samples, grazers: this.cells.length - producers - predators,
         oxygen: oxygen / w.wet.length, carbon: carbon / w.wet.length, ...this.totals});
       if (this.history.length > 181) this.history.shift();
     }
@@ -627,6 +651,7 @@ const Pond = (() => {
           let i = w.cell(x + j * DX, H);
           const k = i + NX;
           if (!w.sediment[k]) continue;
+          this.micro.erode(this, this.micro.column(x + j * DX, w), 0.25);
           i = w.cell(x + j * DX, y - 36);
           // Porewater exchanges in both directions; erosion only lifts solids.
           const lift = 0.42 * w.mud[k];
@@ -663,6 +688,18 @@ const Pond = (() => {
       if (c.s.rigid && !c.s.colony) return;
       if (!c.dispersal && c.recoil <= 0 && c.ext > 0.88) {
         c.recoil = 0.5 + this.rand() * 0.48;
+        if (c.s.name === "Vorticella" || c.s.contractile) {
+          c.refractory = this.time + 3.2;
+          c.signalAt = 0;
+          // A short mechanical pulse travels locally, not an instantaneous
+          // recursive contraction of an entire colony.
+          for (const q of this.cells) {
+            if (q === c || q.dead || q.dispersal || q.signalAt || q.refractory > this.time ||
+                !(q.s.contractile || q.s.name === "Vorticella")) continue;
+            const d = Math.hypot(q.x - c.x, q.y - c.y);
+            if (d < (c.s.contractile ? 217 : 128)) q.signalAt = this.time + 0.08 + d / 760;
+          }
+        }
         if (c.s.contractile) {
           const dx = cos(c.a), dy = sin(c.a);
           for (const sign of [-1, 1]) {
@@ -672,6 +709,16 @@ const Pond = (() => {
         }
         this.record(c, "contracted");
       }
+    }
+
+    injure(c) {
+      if (!c.s.habituates || c.dead || c.repair) return;
+      const removed = 0.24 * c.body;
+      c.body -= removed;
+      this.water.pom[this.water.cell(c.x, c.y)] += removed;
+      c.repair = 1;
+      this.contract(c);
+      this.record(c, "lost its oral crown");
     }
 
     jump(c, x, y) {
@@ -756,6 +803,7 @@ const Pond = (() => {
             }
             const accessible = !s.anchor || dx * cos(c.a) + dy * sin(c.a) > -0.23 * r;
             let score = s.scavenger && p.s === debris ? d * 0.035 : d;
+            if (s.nano && p.s.bacterium && edible) score = micro.closest(p, x, y, ground, c.quarry);
             if (p.id && edible) {
               if (s.corona || (s.jaws && p.s.rotifer)) score *= 0.43;
               if (s.hunter) {
@@ -804,9 +852,16 @@ const Pond = (() => {
       c.chase = this.contacts.select(c, c.withdraw || c.age < c.yieldUntil || c.age < c.repelUntil ? null : target, threat);
     }
 
-    eat(c, p) {
+    eat(c, p, sampleIndex) {
       if (p.dead || (p.heldBy && p.heldBy !== c) || this.contacts.reject(c, p)) return;
-      let meal = this.die(p, c);
+      let meal;
+      if (c.s.nano && p.points && p.samples > 1) {
+        const k = sampleIndex ?? 31 - Math.clz32(p.live);
+        meal = micro.bite(p, k);
+        if (!meal) return;
+        this.feeding.record(this.time, p, c, meal);
+      } else meal = this.die(p, c);
+      if (c.s.nano && p.s.bacterium) this.micro.bites++;
       const retained = c.s.host && p.s === types.Chlorella && c.symbionts < 0.99;
       if (retained) {
         const partner = Math.min(0.18 - c.partnerC, 0.32 * meal);
@@ -846,6 +901,7 @@ const Pond = (() => {
       if (c.s.corona && (c.crown < 0.8 || c.fear || c.burst)) return;
       const w = this.water, filter = c.s.filtersPOM;
       const x = c.x + 0.73 * c.r * cos(c.a);
+      if (!filter && ground(c.x) - c.y > c.r + 28) return;
       const i = w.cell(x, filter ? c.y + 0.73 * c.r * sin(c.a) : ground(x) - 1);
       const pool = filter ? w.pom : w.biofilm;
       const site = !filter && w.sediment[i + NX] ? i + NX : i;
@@ -862,8 +918,9 @@ const Pond = (() => {
         w.pom[site] += stripped;
         c.scraped = (c.scraped || 0) + stripped;
       }
-      const taken = Math.min(0.053, 0.55 * stock) * (1 - 0.81 * cover);
+      const taken = Math.min(c.s.nano ? 0.008 : 0.053, 0.55 * stock) * (1 - 0.81 * cover);
       pool[site] -= taken;
+      if (!filter) this.micro.scrape(this.micro.column(x, w), taken + stripped);
       c.lastGraze = false;
       const name = filter ? "Fine detritus" : "Biofilm";
       const portion = {s: {name, detritus: filter, color: filter ? "#deb066" : "#65e6b0"}};
@@ -879,6 +936,10 @@ const Pond = (() => {
 
     die(c, predator) {
       if (c.dead) return 0;
+      if (c.shell || c.grains) {
+        this.micro.column(c.x, this.water).grains += c.shell + c.grains;
+        c.grains = c.shell = 0;
+      }
       if (c.mate) cycles.separate(this, c, false);
       if (c.carrier || c.infection) cycles.detach(c);
       if (c.id) this.contacts.unlink(c);
@@ -994,6 +1055,7 @@ const Pond = (() => {
       if (p && (p.cyst || p.digesting || p.carrier || (p.heldBy && p.heldBy !== c) ||
           (!c.held && s.hunter && p.id && contacts.inCover(this.water, p)))) p = null;
       if (p && !c.withdraw && this.contacts.repel(c, p)) p = null;
+      if (s.nano && p?.points) micro.closest(p, c.x, c.y, ground, c.quarry);
       if ((s.siphon || s.specialist || s.jaws) && this.capture(c, p, dt)) return;
       if (s.jumper) {
         c.startle -= dt;
@@ -1047,6 +1109,10 @@ const Pond = (() => {
         } else if (c.leaf && !c.leaf.dead && c.gut <= 0 && !c.wrap && !p?.id) {
           target = atan2(c.leaf.y - y, c.leaf.x - x);
           c.activity = "Approaching leaf film";
+        } else if (s.nano && p?.points) {
+          target = atan2(c.quarry.y - y, c.quarry.x - x);
+          speed *= Math.hypot(c.quarry.x - x, c.quarry.y - y) < 3 * r ? 0.44 : 1.13;
+          c.activity = s.collar ? "Filtering through a collar" : "Tracking a bacterial cell";
         } else if (c.patch && (target = behavior.search(c, dt)) != null) {
           speed *= c.patch.returning ? 1.18 : 0.72;
         } else if ((s.grazer || s.seeker) && c.foodAngle != null) {
@@ -1057,6 +1123,13 @@ const Pond = (() => {
           target = atan2(p.y - y + lead * sin(p.a), p.x - x + lead * cos(p.a));
           speed *= s.hunter ? 1.7 : 1.12;
           c.activity = "Seeking " + p.s.name;
+        } else if (s.brooding) {
+          const w = this.water;
+          const dx = sin(c.a) * r, dy = -cos(c.a) * r;
+          const difference = w.light[w.cell(x - dx, y - dy)] - w.light[w.cell(x + dx, y + dy)];
+          c.bias += (clamp(4 * difference, -1, 1) - c.bias) * dt * 3;
+          c.a += c.bias * c.motor * dt;
+          if (Math.abs(c.bias) > 0.09) c.activity = "Steering toward light";
         } else if (s.tax && this.sun > 0.12) {
           const delta = s.tax * (y / H - (1 - this.sun) * 0.45 - 0.12);
           c.a -= clamp(delta, -0.44, 0.44) * cos(c.a) * dt;
@@ -1082,7 +1155,21 @@ const Pond = (() => {
             c.activity = "Reversing cilia";
           }
         }
-        if (s.neck) c.reach = r * (2.52 + 1.68 * sin(2.8 * this.time + c.phase));
+        if (s.neck) {
+          const aim = p && c.gut <= 0 && !enemy;
+          const dx = aim ? p.x - x : 0, dy = aim ? p.y - y : 0;
+          const reach = c.gut > 0 || enemy ? 0.82 * r : aim ?
+            clamp(dx * cos(c.a) + dy * sin(c.a), 0.84 * r, 4.3 * r) : r * (2.52 + 1.68 * sin(2.8 * c.age + c.phase));
+          const bend = aim ? clamp(dy * cos(c.a) - dx * sin(c.a), -1.7 * r, 1.7 * r) :
+            c.gut > 0 || enemy ? 0 : 1.42 * r * sin(c.age * 4.1 + c.phase);
+          const effort = Math.min(1, dt * c.motor * (c.gut > 0 ? 23 : 10));
+          c.reach = (c.reach || r) + (reach - (c.reach || r)) * effort;
+          c.bend += (bend - c.bend) * effort;
+          if (!enemy && c.gut <= 0) {
+            speed *= aim ? 0.52 : 0.16;
+            c.activity = aim ? "Aiming the hunting tip" : "Sweeping the neck";
+          }
+        }
         if (s.trunk) c.probe = 0.56 * sin(c.age * 3.3 + c.phase);
         if (s.contractile && c.ext < 0.83) c.activity = "Contracted";
         if (s.colony && s.speed) c.a += dt * 0.19 * c.motor;
@@ -1123,8 +1210,8 @@ const Pond = (() => {
           this.water.impulse(x + d * ux, y + d * uy, ux * f, uy * f, r * 0.6 + 27);
           this.water.impulse(x - d * ux, y - d * uy, -ux * f, -uy * f, r * 0.6 + 27);
         }
-        if (s.grazer && this.tick % 2 === 0) {
-          const ux = cos(c.a), uy = sin(c.a), pump = 13 * c.motor;
+        if ((s.grazer || s.nano && s.collar) && this.tick % 2 === 0) {
+          const ux = cos(c.a), uy = sin(c.a), pump = (s.nano ? 4 : 13) * c.motor;
           this.water.impulse(x + 0.55 * r * ux, y + 0.55 * r * uy, -ux * pump, -uy * pump, 44);
           this.water.impulse(x - 0.55 * r * ux, y - 0.55 * r * uy, ux * pump, uy * pump, 44);
         }
@@ -1136,7 +1223,8 @@ const Pond = (() => {
       }
       if (!s.siphon && !s.specialist && !s.jaws && p && !p.heldBy && !p.burst && !p.cyst && !p.digesting && !enemy && !c.reverse &&
           c.gut <= 0 && c.ext > 0.8 && c.atp > 0.05 && c.mealBags.length < 6) {
-        const dx = p.x - c.x, dy = p.y - c.y;
+        const point = s.nano && p.points ? c.quarry : p;
+        const dx = point.x - c.x, dy = point.y - c.y;
         const along = dx * cos(c.a) + dy * sin(c.a);
         const across = Math.abs(dy * cos(c.a) - dx * sin(c.a));
         let hit = dx * dx + dy * dy < ((s.rays ? r * 1.82 : r * 0.71) + p.r * 0.66) ** 2;
@@ -1158,7 +1246,9 @@ const Pond = (() => {
           if (hit) c.caught = null;
         }
         if (s.anchor) hit = along > -0.23 * r && along < 1.18 * r + p.r && across < r * (s.collar ? 0.48 : 0.94);
-        if (s.neck) hit = along > 0 && along < c.reach + p.r && across < 0.49 * r + p.r;
+        if (s.neck) hit = Math.hypot(along - c.reach, dy * cos(c.a) - dx * sin(c.a) - c.bend) < 0.31 * r + p.r;
+        if (s.nano) hit = along > -0.2 * r && along < r * (s.collar ? 1.64 : s.snout ? 1.36 : 1) + p.r &&
+          across < r * (s.row ? 1.04 : 0.62) + p.r;
         if (c.edge) {
           const radius = life.radiusAt(c, atan2(dy, dx) - c.a);
           const near = Math.hypot(dx, dy) <= radius + p.r + c.wrap * r * 0.65;
@@ -1170,10 +1260,11 @@ const Pond = (() => {
         if (hit && p.s.bacterium) {
           // Type-II encounter hazard, followed by the explicit mouth handling time.
           const stock = c.patches || 1;
-          hit = this.rand() < lake.core.fraction(23 * stock / (stock + 2.8) * c.motor * (c.intake?.delivery ?? 1), dt);
+          const selectivity = p.r < 0.5 ? 0.43 : 1;
+          hit = this.rand() < lake.core.fraction(23 * stock / (stock + 2.8) * c.motor * (c.intake?.delivery ?? 1) * selectivity, dt);
         }
         if (hit && s.parasite) cycles.attach(this, c, p);
-        else if (hit) this.eat(c, p);
+        else if (hit) this.eat(c, p, c.quarry?.index);
       } else if (c.edge) c.wrap = 0;
       if (c.gut > 0 && !s.anchor && !c.reverse && !enemy && !c.burst) c.activity = c.lastMeal ? "Digesting " + c.lastMeal : "Rejecting a defended raft";
       if (c.age < c.plasticUntil && !enemy && !c.burst) c.activity = "Handling plastic";
@@ -1188,6 +1279,18 @@ const Pond = (() => {
       const shift = c.r * (s.anchor && !daughter ? 2.9 : 1.22);
       const x = c.x + shift * cos(a), y = c.y + shift * sin(a);
       const child = this.add(s.name, x, y, c.fullRadius / s.r, a, null);
+      if (s.name === "Difflugia") { child.shell = c.grains; c.grains = 0; }
+      if (s.name === "Arcella") c.test = 0;
+      if (s.diatom) {
+        // One sibling keeps the large valve; the other inherits the small
+        // one. A size-restoring stage resets the lineage at the threshold.
+        const restore = c.valve <= 0.68;
+        const initial = c.fullRadius / c.valve;
+        child.valve = restore ? 1 : c.valve * 0.91;
+        child.fullRadius = initial * child.valve;
+        if (restore) this.record(child, "restored valve size");
+      }
+      if (c.zooids) c.zooids = child.zooids = 2;
       cycles.inherit(this, c, child);
       child.energy = c.energy *= 0.5;
       child.body = c.body *= 0.5;
@@ -1221,6 +1324,13 @@ const Pond = (() => {
       c.gut -= dt;
       const i = w.cell(c.x, c.y);
       w.flow(c.x, c.y, c);
+      if (c.signalAt && this.time >= c.signalAt) {
+        c.signalAt = 0;
+        if (!c.dispersal && c.ext > 0.88 && c.recoil <= 0 && c.atp > 0.15) {
+          c.relayed++; this.micro.waves++;
+          this.contract(c);
+        }
+      }
       if (!c.carrier && ((this.tick + c.id) % 3 === 0 || c.age === dt)) this.sense(c);
       const rests = s.cysts || s.grazer || s.lobose || s.name === "Amoeba" || s.name === "Didinium";
       if (rests && !c.cyst && (w.o[i] < 0.09 || (c.energy < 0.19 && !c.chase && !c.mealBags.length))) {
@@ -1249,10 +1359,31 @@ const Pond = (() => {
       }
       life.metabolize(c, dt, rate, w, i, w.light[i]);
       life.actuate(c, dt, rate, this.osmosis);
+      if (c.repair) {
+        const made = Math.min(c.repair, dt * c.atp * rate / 12, Math.max(0, c.energy - 0.08) / 0.08);
+        c.repair -= made;
+        c.energy -= made * 0.08;
+        c.body += made * 0.08;
+        c.motor *= (1 - c.repair) ** 2;
+        if (!c.repair) this.record(c, "regenerated its oral crown");
+      }
       if (s.rotifer) rotifers.prepare(c, this, i, dt);
       this.contacts.signal(c, dt, i);
       if (s.name === "Vorticella") behavior.reassess(this, c, dt);
       c.cycleAge += dt;
+      if (s.name === "Difflugia" && c.grains < 12 && c.age >= c.nextGrain && c.atp > 0.3 &&
+          !c.heldBy && !c.fear && ground(c.x) - c.y < c.r + 31) {
+        const site = this.micro.column(c.x + cos(c.a) * c.r, w);
+        if (site.grains > 0) {
+          site.grains--; c.grains++; this.micro.collected++;
+          c.atp -= 0.018; c.nextGrain = c.age + 1.5;
+        }
+      }
+      if (c.zooids && c.zooids < 5 && c.meals >= (c.zooids - 1) * 2 && c.energy > 0.56 && c.atp > 0.38) {
+        c.zooids++;
+        c.energy -= 0.045; c.body += 0.045; c.atp -= 0.025;
+        this.record(c, "grew a new feeding branch");
+      }
       const mature = s.parasite ? 0.046 : 0.18 + 0.003 * c.fullRadius;
       const growth = Math.min(Math.max(0, mature - c.body), c.energy, dt * c.atp * 0.009);
       c.body += growth; c.energy -= growth;
@@ -1265,6 +1396,7 @@ const Pond = (() => {
       if (c.mate) cycles.conjugate(this, c, dt, rate, ground);
       else if (c.carrier) cycles.infect(this, c, dt, rate, ground);
       else this.move(c, dt, rate);
+      if (c.repair) c.activity = "Rebuilding oral crown";
       if (c.infection && !c.heldBy) c.activity = "Hosting " + c.infection.s.name;
       if (c.leaf && this.tick % 6 === 0) this.basin.crop(c, c.leaf, life);
       if (this.tick % 6 === 0 && (s.filtersPOM || s.filmGrazer)) this.grazeField(c, 6 * dt);
@@ -1279,8 +1411,17 @@ const Pond = (() => {
       } else if (c.division && !c.heldBy && !c.held) {
         c.division = Math.min(1, c.division + dt * rate * c.atp / (s.colony ? 8 : 4));
         c.activity = s.colony ? "Daughter development" : c.division < 0.42 ? "Nuclear division" : "Cytokinesis";
+        if (s.name === "Arcella" && c.test < 1) {
+          const made = Math.min(1 - c.test, dt * rate * c.atp / 3.2, c.energy / 0.055);
+          c.energy = Math.max(0, c.energy - 0.055 * made);
+          c.body += 0.055 * made;
+          c.test += made;
+          c.division = Math.min(c.division, 0.25 + 0.75 * c.test);
+          c.activity = "Secreting a daughter shell";
+        }
         if (c.division >= 1 && this.cells.length < limits.cells) this.divide(c);
       } else if (this.tick % 30 === 0 && !c.division && !c.dispersal && !c.heldBy && !c.held && c.atp > 0.55 && c.energy > 1 && c.cycleAge > 27 &&
+          (s.name !== "Difflugia" || c.grains >= 12) &&
           this.cells.length < limits.cells && this.counts[s.name] < 1.5 * s.count && this.rand() < lake.core.fraction(0.11 * rate, 1)) {
         c.division = STEP;
         c.side = this.rand() < 0.5 ? 1 : -1;
@@ -1294,29 +1435,46 @@ const Pond = (() => {
       p.age += dt;
       const rot = p.phase + p.age * 2.7;
       const dead = p.s === debris;
+      if (p.s.taxis === "prey" && this.tick % 6 === 0) {
+        const local = this.bins[floor(p.x / BUCKET) + floor(p.y / BUCKET) * COLS];
+        micro.hunt(this, p, local, 6 * dt);
+      }
       if (p.s === community.recycler && (!p.substrate || p.substrate.dead) && this.tick % 6 === 0) {
         const local = this.bins[floor(p.x / BUCKET) + floor(p.y / BUCKET) * COLS];
         p.substrate = local.find(q => q.s === debris && !q.dead && (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < 42 ** 2);
       }
-      p.attached = !!p.s.benthic && (ground(p.x) - p.y < 26 || w.canopy[w.cell(p.x, p.y)] > 0.5);
-      p.a = p.attached ? p.phase : p.a + dt * (0.64 + 0.5 * cos(rot));
+      const bottom = ground(p.x) - p.y < 26;
+      p.attached = (!!p.s.benthic || p.s.niche === "settle" && p.age > 4) && (bottom || w.canopy[w.cell(p.x, p.y)] > 0.5);
+      if (!p.s.speed) p.a = p.attached ? p.phase : p.a + dt * (0.64 + 0.5 * cos(rot));
+      if (!dead) micro.motion(this, p, dt, ground);
       // Uniform independent kicks have variance 2*D*dt per axis.
       const kick = sqrt(24 * (dead ? 0.05 : 0.45) * dt);
       if (p.substrate && !p.substrate.dead) {
         p.x = clamp(p.substrate.x + 4 * cos(p.phase), 25, W - 25);
         p.y = clamp(p.substrate.y + 4 * sin(p.phase), 25, ground(p.x) - 3);
+      } else if (p.attached && bottom && p.swim) {
+        const gap = ground(p.x) - p.y;
+        p.x = clamp(p.x + p.vx * dt, 25, W - 25);
+        p.y = ground(p.x) - gap;
       } else if (!p.attached) {
-        const sink = dead ? lake.settling(3 * p.r, 34, this.waterTemperature) : p.s.benthic ? 9 : 0.24;
-        p.x = clamp(p.x + p.u * dt + (this.rand() - 0.5) * kick, 25, W - 25);
-        p.y = clamp(p.y + (p.v + sink) * dt + (this.rand() - 0.5) * kick, 25, ground(p.x) - 3);
+        const sink = dead ? lake.settling(3 * p.r, 34, this.waterTemperature) : p.s.benthic ? 9 : p.s.taxis === "float" ? -1.3 : 0.24;
+        p.x = clamp(p.x + (p.u + (p.vx || 0)) * dt + (this.rand() - 0.5) * kick, 25, W - 25);
+        p.y = clamp(p.y + (p.v + sink + (p.vy || 0)) * dt + (this.rand() - 0.5) * kick, 25, ground(p.x) - 3);
       }
-      const i = w.cell(p.x, p.y);
+      const i = p.attached && bottom && p.s.sulfur ? this.micro.column(p.x, w).sediment : w.cell(p.x, p.y);
       if (dead) {
         const hydrolyzed = p.mass * lake.core.fraction(0.051 * this.rate, dt);
         p.mass -= hydrolyzed;
         w.carbon[i] += hydrolyzed;
       } else if (this.tick % 6 === 0) {
         community.processPatch(p, w, i, w.light[i], (this.tick ? 6 : 1) * dt * this.rate);
+        if (p.attached && !bottom) {
+          const toFilm = p.mass * lake.core.fraction(0.025, 6 * dt);
+          p.mass -= toFilm;
+          w.biofilm[i] += toFilm;
+          p.cells = Math.round(p.mass * 1e5 / 0.074);
+          p.growth = clamp(p.mass / 0.074 - 1, 0, 1);
+        }
       }
       if (p.age > p.life) {
         const film = p.attached ? 0.46 * p.mass : 0;
@@ -1413,6 +1571,7 @@ const Pond = (() => {
         } else this.water.advance(this, 6 * STEP);
         this.pollution.advance(6 * STEP);
         this.basin.advance(6 * STEP);
+        this.micro.advance(this, 6 * STEP);
         this.grow(6 * STEP);
       }
       this.index();
