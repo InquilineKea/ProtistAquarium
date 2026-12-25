@@ -367,7 +367,8 @@ const Habitat = (() => {
           g.strokeStyle = "#c9ffef73"; g.stroke();
         }
       }
-      for (const p of this.dust) {
+      const batched = this.particles?.draw(world);
+      if (!batched) for (const p of this.dust) {
         if (!this.visible(p, 28)) continue;
         const x = p.x + 10 * sin(p.phase + t * 0.39), y = p.y + 9 * cos(p.phase * 2 + t * 0.31);
         g.fillStyle = p.phase < 2 ? "#ccffc74e" : p.phase > 5 ? "#ffe69c62" : "#95eff666";
@@ -399,12 +400,19 @@ const Habitat = (() => {
         g.fillRect(0, 0, W, H);
       }
       this.overlay(w);
+      if (batched) {
+        g.save();
+        g.resetTransform();
+        g.drawImage(this.particles.canvas, 0, 0);
+        g.restore();
+      }
       for (const p of world.food) {
         if (!this.visible(p, 8)) continue;
         if (p.s.bacterium && p.r * z > 6.5) {
           Specimens.draw(g, p, t, z);
           continue;
         }
+        if (batched) continue;
         const a = p.a, d = p.r;
         const x = cos(a) * d, y = sin(a) * d;
         line(g, p.x - x, p.y - y, p.x + x, p.y + y, p.s.color + "bd", d);

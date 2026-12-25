@@ -1,6 +1,6 @@
 "use strict";
 
-function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab}) {
+function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab, invalidate}) {
   const {reaches, span, zone} = Watershed, basin = world.basin;
   const percent = x => `${Math.round(x * 100)}%`;
   let active, last, lastSample;
@@ -93,6 +93,7 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
     $("rain").disabled = world.closed;
     $("rain").onchange = () => { basin.rain = $("rain").checked; };
     $("addLeaf").onclick = () => {
+      invalidate();
       if (!basin.addLeaf(center())) return toast("At the litter limit. Wait for a leaf to decompose.");
       basin.sample(false);
       update(true);
@@ -103,8 +104,9 @@ function pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast
       if (l) visit(l.x, l.y);
     };
     $("drift").value = basin.drift * 100;
-    $("drift").oninput = () => { basin.drift = Number($("drift").value) / 100; direction(); };
+    $("drift").oninput = () => { invalidate(); basin.drift = Number($("drift").value) / 100; direction(); };
     const release = side => {
+      invalidate();
       basin.trace(active, side);
       $("drift").value = side * 100;
       update(true);

@@ -204,6 +204,7 @@ const Pond = (() => {
         this[key] = new Float32Array(SIZE);
       }
       this.open = new Uint8Array(SIZE);
+      this.forceVersion = 0;
       this.wet = [];
       for (let y = 1; y < NY - 1; y++) {
         for (let x = 1; x < NX - 1; x++) {
@@ -229,6 +230,7 @@ const Pond = (() => {
     }
 
     plantMask(plants) {
+      this.forceVersion++;
       this.canopy.fill(0);
       this.shade.fill(0);
       for (const p of plants) {
@@ -271,6 +273,7 @@ const Pond = (() => {
     }
 
     impulse(x, y, ax, ay, radius, spin = 0) {
+      this.forceVersion++;
       const cx = x / DX, cy = y / DX, r = radius / DX;
       for (let j = Math.max(1, floor(cy - r)); j <= Math.min(NY - 2, cy + r); j++) {
         for (let k = Math.max(1, floor(cx - r)); k <= Math.min(NX - 2, cx + r); k++) {
@@ -298,6 +301,13 @@ const Pond = (() => {
           v[i] += p * open[i - NX];
           v[i + NX] -= p * open[i + NX];
         }
+      }
+    }
+
+    stirForce(a, time) {
+      if (a && time - a.t < 0.65) {
+        const weight = Math.min(1, (0.65 - time + a.t) * 4);
+        this.impulse(a.x, a.y, a.dx * weight, a.dy * weight, 189, a.spin * weight);
       }
     }
 
@@ -1315,24 +1325,32 @@ const Pond = (() => {
       if (changed) w.plantMask(this.plants);
     }
 
-    step() {
+    step(prepared = null) {
+      if (prepared && (prepared.tick !== this.tick + 1 || prepared.tick % 2)) throw Error("Out-of-order water update");
       this.tick++;
       this.time = this.tick * STEP;
       this.climate.force(this, STEP);
       const rate = this.rate = lake.core.q10(this.q10, this.waterTemperature, 21);
       // 30 Hz kinematics, 15 Hz force balance, 5 Hz chemistry and 1 Hz
       // demographic hazard sampling. No wall time enters the headless core.
-      if (this.tick % 2 === 0) {
-        const a = this.stirrer;
-        if (a && this.time - a.t < 0.65) {
-          const weight = Math.min(1, (0.65 - this.time + a.t) * 4);
-          this.water.impulse(a.x, a.y, a.dx * weight, a.dy * weight, 189, a.spin * weight);
+      if (prepared) {
+        // Keep live arrays and solute references stable for the agents and UI.
+        for (const [key, values] of Object.entries(prepared.grid)) {
+          if (key !== "fx" && key !== "fy" && key !== "canopy") this.water[key].set(values);
         }
+        this.water.fx.fill(0);
+        this.water.fy.fill(0);
+      } else if (this.tick % 2 === 0) {
+        this.water.stirForce(this.stirrer, this.time);
         this.water.solve(this);
       }
       if (this.tick % 6 === 0) {
         this.climate.bed(this, 6 * STEP);
-        this.water.advance(this, 6 * STEP);
+        if (prepared) {
+          this.water.seasons(this);
+          this.water.n2Gas = prepared.n2Gas;
+          for (const flux of prepared.fluxes) this.budget.boundary(...flux);
+        } else this.water.advance(this, 6 * STEP);
         this.pollution.advance(6 * STEP);
         this.basin.advance(6 * STEP);
         this.grow(6 * STEP);
@@ -1364,7 +1382,7 @@ const Pond = (() => {
       this.pollution.check(this.tick % 6 === 0);
     }
   }
-  return {W, H, DX, NX, NY, STEP, TAU, ground, clamp, random, types, species, additions, flora, microbes, bear, eats, rotifers, World};
+  return {W, H, DX, NX, NY, STEP, TAU, ground, clamp, random, types, species, additions, flora, microbes, bear, eats, rotifers, Water, World};
 })();
 
 if (typeof module !== "undefined") module.exports = Pond;

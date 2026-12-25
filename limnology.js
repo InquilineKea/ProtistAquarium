@@ -142,8 +142,8 @@ const Limnology = (() => {
       return y - 1;
     }
 
-    equilibrate(world) {
-      const {nx, shadow, light, dx} = this;
+    collectShadow(world, shadow) {
+      const {dx} = this;
       shadow.fill(0);
       for (const l of world.basin.leaves) {
         for (let k = -4; k <= 4; k++) {
@@ -154,10 +154,19 @@ const Limnology = (() => {
       for (const p of world.food) {
         if (!p.dead && (p.s.detritus || p.s.role === "Oxygen producer")) shadow[this.cell(p.x, p.y)] += p.mass * 0.32;
       }
-      const temp = world.waterTemperature;
-      const dust = 3.4 * world.climate.silt / 72;
+    }
+
+    seasons(world) {
       this.coolSeason = world.seasonal ? world.climate.mix - 1 - 0.22 * world.climate.warmth : 0;
       this.warmSeason = 0.4 * world.climate.warmth;
+    }
+
+    equilibrate(world, shadowReady = false) {
+      const {nx, shadow, light, dx} = this;
+      if (!shadowReady) this.collectShadow(world, shadow);
+      this.seasons(world);
+      const temp = world.waterTemperature;
+      const dust = 3.4 * world.climate.silt / 72;
       const constants = equilibriumConstants(temp), {k1, k2} = constants;
       const invKa = 10 ** (0.09018 + 2729.92 / (273.15 + temp));
       for (const i of this.transport.nodes) {
@@ -258,13 +267,13 @@ const Limnology = (() => {
       }
     }
 
-    advance(world, dt) {
+    transportFields(world, dt, solutes = this.solutes) {
       const {transport, nx, dx} = this;
       const carryingMud = world.pollution.mudAdded > 0;
-      const mobile = [...this.solutes, this.pom];
+      const mobile = [...solutes, this.pom];
       if (carryingMud) mobile.push(this.mud);
       transport.advect(mobile, this.u, this.v, dt / dx);
-      transport.diffuse(this.solutes, 0.28 * dt);
+      transport.diffuse(solutes, 0.28 * dt);
       const fall = min(1, settling(12, 34, world.waterTemperature) * dt / dx);
       const fallMud = min(1, settling(2, 1500, world.waterTemperature) * dt / dx);
       for (let k = this.wet.length - 1; k >= 0; k--) {
@@ -277,13 +286,17 @@ const Limnology = (() => {
           this.mud[i + nx] += fines;
         }
       }
+    }
+
+    advance(world, dt) {
+      this.transportFields(world, dt);
       this.equilibrate(world);
       this.exchange(world, dt);
       this.react(world, dt);
     }
   }
 
-  return {core, N, P, pools, organic, input, inventory, initialize, carbonate, viscosity, settling, Column};
+  return {core, N, P, pools, organic, input, inventory, initialize, carbonate, equilibriumConstants, viscosity, settling, Column};
 })();
 
 if (typeof module !== "undefined") module.exports = Limnology;

@@ -1,6 +1,6 @@
 "use strict";
 
-function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters}) {
+function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters, invalidate}) {
   const filters = {mode: "all", seconds: 60};
   const byName = new Map(catalogue.map(s => [s.name, s]));
   const pct = v => `${Math.round(v * 100)}%`;
@@ -132,6 +132,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
 
   function expose(c) {
     if (!c || c.dead) return;
+    invalidate();
     const d = c.r * 0.72;
     const ok = load.dose("mixed", c.x + d * Math.cos(c.a), c.y + d * Math.sin(c.a), 0.2, Math.max(36, c.r * 0.64));
     toast(ok ? `18 pieces released by ${c.s.name}. Ingestion depends on feeding.` : full);
@@ -215,6 +216,7 @@ function pondLab({world, view, $, open, catalogue, portrait, detail, find, clock
       view.cx = site.x; view.cy = site.y; view.constrain(); close();
     };
     const apply = fn => {
+      invalidate();
       const ok = fn();
       $("receipt").textContent = ok === false ? full : load.history[0].text;
       changeLayer(changeLayer());

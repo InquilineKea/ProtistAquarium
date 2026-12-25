@@ -19,6 +19,37 @@
   let following = false, speed = 1, paused = false, dirty = true, timer, lastFeed = -1;
   let foodType = "mixed";
   let watched = null, sampleIndex = 0;
+  const engine = new PondEngine.Engine(world, () => queueMicrotask(engineChanged));
+  const invalidate = () => engine.invalidate();
+  let sampleTime = performance.now(), sampleTick = 0, ticksPerSecond = 0;
+
+  function engineChanged() {
+    dirty = true;
+    if (engine.gpu && !view.particles) {
+      const layer = view.particles = new ParticleGPU(view);
+      layer.start().catch(() => layer.stop()).finally(() => { dirty = true; });
+    } else if (!engine.gpu && view.particles) {
+      view.particles.stop();
+      view.particles = null;
+    }
+  }
+
+  function engineReadout() {
+    const waiting = !engine.ready && engine.mode !== "cpu";
+    $("engineMode").value = engine.mode;
+    $("computePath").textContent = waiting ? "Starting..." : engine.gpu ?
+      (engine.worker ? "WebGPU + worker" : "WebGPU") : engine.worker ? "CPU worker" : "CPU";
+    $("engineStats").innerHTML = row("Simulation ticks / s", paused ? "Paused" : ticksPerSecond.toFixed(1)) +
+      row("Particle layer", view.particles?.ready ? "WebGPU" : "Canvas 2D") +
+      row("Water updates", `${engine.completed} offloaded / ${engine.localSteps} local`) +
+      (engine.gpu ? row("GPU tracer updates", engine.gpuTransport) : "") +
+      (engine.completed ? row("Last water round trip", `${engine.elapsed.toFixed(1)} ms`) : "");
+    $("engineNote").textContent = waiting ? "The pond keeps running while the water engine starts." :
+      engine.gpu ? "GPU: flow, light, pH and four tracers. CPU: living cells and conserved material. Strong currents use CPU tracer substeps." :
+      engine.reason ? "Acceleration unavailable. The pond continues on CPU." :
+      engine.worker ? "The worker handles water and chemistry. Cells and interactions stay on the main thread." :
+      "All calculations run locally on the main thread. The browser may still accelerate Canvas 2D.";
+  }
 
   function toast(message) {
     clearTimeout(timer);
@@ -254,12 +285,14 @@
       };
       $("pulse").onclick = () => {
         if (!selected || selected.dead) return;
+        invalidate();
         world.stir(selected.x + selected.r * 0.65, selected.y, 19, -9, true);
         if (paused) toast("Resume to see the disturbance.");
         dirty = true;
       };
       $("freeze").onclick = pause;
       if ($("tap")) $("tap").onclick = () => {
+        invalidate();
         if (!selected || selected.dead) return;
         world.contacts.disturb(selected, 0.39);
         world.ripple(selected.x, selected.y, "#ade8ff", 76);
@@ -271,6 +304,7 @@
         else toast("That encounter has ended.");
       };
       if ($("offer")) $("offer").onclick = () => {
+        invalidate();
         const name = world.offer(selected);
         toast(name ? `${name} added nearby${paused ? " - Resume to watch" : ""}` : "No room to add prey right now.");
         dirty = true;
@@ -473,6 +507,7 @@
     };
     $("scenario").onchange();
     $("startTrial").onclick = () => {
+      invalidate();
       const sample = Encounters.samples[sampleIndex];
       const {x, y} = Encounters.site(world, sample, view.cx, view.cy);
       const group = world.contacts.introduce(sample, x, y);
@@ -564,6 +599,7 @@
     $("nextTick").onclick = () => {
       if (!paused) pause();
       debt = 0;
+      invalidate();
       for (let i = 0; i < 3; i++) world.step();
       dirty = true;
       refreshWatch();
@@ -571,6 +607,7 @@
     $("pulse").onclick = () => {
       const target = group.find(c => c.held) || group.find(c => !c.dead);
       if (!target) return;
+      invalidate();
       world.stir(target.x, target.y, 19, -9, true);
       dirty = true;
       refreshWatch();
@@ -603,6 +640,7 @@
   }
 
   function budgetReadout() {
+    engineReadout();
     const {current, net, peak} = world.budget;
     const fmt = n => n.toLocaleString("en", {maximumFractionDigits: 2, minimumFractionDigits: 2});
     $("massRows").innerHTML = ["C", "N", "P"].map(key =>
@@ -646,6 +684,16 @@
       <button class="wide" id="seasons">${icon("leaf")}Seasons &amp; pond states ${icon("chev")}</button>
       <div id="seasonStatus"></div>
       <button class="wide" id="qualityLink">${icon("drop")}Pollution lab ${icon("chev")}</button>
+      <details class="accounting" id="enginePanel">
+        <summary>Acceleration <b id="computePath"></b></summary>
+        <label class="row">Engine<select id="engineMode">
+          <option value="auto">Auto / WebGPU</option>
+          <option value="worker">CPU worker</option>
+          <option value="cpu">CPU reference</option>
+        </select></label>
+        <div id="engineStats"></div>
+        <small id="engineNote"></small>
+      </details>
       <h3>View layer</h3>
       <div class="layers">${["Natural", "Flow", "Food web", ...Object.keys(Habitat.fields)].map(name =>
         `<button aria-pressed="${view.layer === name}">${name}</button>`).join("")}</div>
@@ -675,6 +723,11 @@
     $("atlasLink").onclick = () => atlas.show();
     $("seasons").onclick = almanac;
     $("qualityLink").onclick = lab.quality;
+    $("engineMode").onchange = () => {
+      engine.configure($("engineMode").value);
+      engineChanged();
+      engineReadout();
+    };
     budgetReadout();
     for (const b of $("foodType").children) {
       b.setAttribute("aria-pressed", String(b.dataset.food === foodType));
@@ -699,6 +752,7 @@
     for (const [id] of controls) {
       const el = $(id);
       el.oninput = () => {
+        if (world[id] !== Number(el.value)) invalidate();
         world[id] = Number(el.value);
         world.climate.force(world, 0);
         $(id + "Out").textContent = id === "temperature" ? el.value + " \u00b0C" :
@@ -713,13 +767,14 @@
     }
     for (const id of ["cycle", "immigration", "closed"]) {
       $(id).checked = world[id];
-      $(id).onchange = () => { world[id] = $(id).checked; world.climate.force(world, 0); sync(); dirty = true; };
+      $(id).onchange = () => { invalidate(); world[id] = $(id).checked; world.climate.force(world, 0); sync(); dirty = true; };
     }
     sync();
     $("surface").onclick = () => {
       close(); view.cy = 0; view.mag = 1; view.constrain(); dirty = true;
     };
     $("restore").onclick = () => {
+      invalidate();
       Object.assign(world.basin, {drift: 0.52, rain: true});
       Object.assign(world, {current: 1, aeration: 1, light: 1, richness: 1, temperature: 21, q10: 2,
         photoperiod: 14, closed: false, cycle: false, seasonal: false, yearSeconds: 240, immigration: true});
@@ -758,7 +813,7 @@
       </div>
       <small>This comparison uses only the bed feedback model. It does not change the pond or predict which organisms will survive.</small>`, settings);
     const climate = world.climate;
-    const set = () => { climate.force(world, 0); refreshAlmanac(); dirty = true; };
+    const set = () => { invalidate(); climate.force(world, 0); refreshAlmanac(); dirty = true; };
     $("seasonal").checked = world.seasonal;
     $("seasonal").onchange = () => { world.seasonal = $("seasonal").checked; set(); };
     $("yearSeconds").value = String(world.yearSeconds);
@@ -913,6 +968,7 @@
 
   function pause() {
     paused = !paused;
+    sampleTime = performance.now(); sampleTick = world.tick;
     $("playback").innerHTML = icon(paused ? "play" : "pause");
     $("playback").title = (paused ? "Resume" : "Pause") + " (Space)";
     $("playback").setAttribute("aria-label", paused ? "Resume" : "Pause");
@@ -922,6 +978,7 @@
   }
 
   function interact(pt, dx, dy, start) {
+    invalidate();
     const p = view.world(pt.x, pt.y);
     if (mode === "stir") world.stir(p.x, p.y, dx / view.z, dy / view.z, start);
     if (mode === "feed" && (start || world.time - lastFeed > 0.22)) {
@@ -1018,8 +1075,8 @@
     if (btn.dataset.mode === "add") { setMode("inspect"); guide(true); }
     else setMode(btn.dataset.mode);
   };
-  const lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters});
-  const atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab});
+  const lab = pondLab({world, view, $, open, catalogue, portrait, detail, find, clock, row, icon, toast, changeLayer, close, encounters, invalidate});
+  const atlas = pondAtlas({world, view, $, open, close, detail, clock, row, icon, toast, changeLayer, lab, invalidate});
   $("atlas").onclick = () => toggle("atlas", () => atlas.show());
   $("web").onclick = () => toggle("web", () => lab.web());
   $("waterLab").onclick = () => toggle("waterLab", lab.quality);
@@ -1122,8 +1179,13 @@
     // Never queue a long catch-up run at the expense of input and painting.
     const started = performance.now();
     const frameBudget = 24 * Math.max(1, Math.min(3, speed));
-    while (debt >= STEP && iterations < 6 && (!iterations || performance.now() - started < frameBudget)) {
-      world.step(); debt -= STEP; iterations++;
+    while (!paused && debt >= STEP && iterations < 6 && (!iterations || performance.now() - started < frameBudget)) {
+      if (!engine.step()) break;
+      debt -= STEP; iterations++;
+    }
+    if (!paused && now - sampleTime >= 1000) {
+      ticksPerSecond = (world.tick - sampleTick) * 1000 / (now - sampleTime);
+      sampleTime = now; sampleTick = world.tick;
     }
     debt = Math.min(STEP, debt);
     if (dirty || iterations) {

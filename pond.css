@@ -182,6 +182,10 @@ input[type=checkbox] { width: 17px; height: 17px; }
 #foodType button[aria-pressed=true] { color: var(--lime); border-color: #a2d78390; }
 .accounting { margin: 18px 0; border-block: 1px solid var(--stroke); padding: 13px 0; }
 .accounting summary { cursor: pointer; font-size: 14px; color: var(--lime); }
+#computePath { float: right; color: #8de4e6; font: 12px/20px var(--mono); }
+#enginePanel label { margin-top: 14px; }
+#enginePanel select { border-radius: 8px; padding: 7px; background: #08232a; color: var(--white); border: 1px solid var(--stroke); }
+#engineStats .row, #engineStats b { font-size: 12px; }
 .accounting table { width: 100%; margin: 13px 0; font: 13px var(--mono); text-align: right; }
 .accounting th { font-weight: 500; color: var(--sub); }
 .accounting th:first-child { text-align: left; }
