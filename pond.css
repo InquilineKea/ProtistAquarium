@@ -93,7 +93,7 @@ nav button { height: 44px; font-size: 14px; }
 #studio::backdrop { background: #011316cf; backdrop-filter: blur(9px); }
 .studioHead, #studioTabs, .studioBar, .studioLine { display: flex; align-items: center; gap: 8px; }
 .studioHead { justify-content: space-between; padding: 16px 22px; border-bottom: 1px solid var(--stroke); }
-.studioHead h2 { font-size: 26px; letter-spacing: -.8px; }
+.studioHead h2 { font: 26px Georgia, serif; letter-spacing: -.65px; }
 #studio button { padding: 5px 12px; border: 1px solid var(--stroke); white-space: normal; line-height: 1.2; }
 #studio button:hover { background: #286061; }
 #studio button[aria-pressed=true], #studio .primary { background: var(--lime); color: var(--dark); }
@@ -302,7 +302,7 @@ input[type=checkbox] { width: 17px; height: 17px; }
 .labButtons button:first-child:hover { background: #bdf49220; }
 .labButtons svg { width: 16px; }
 #panel:not(.microscope) .lensOnly { display: none; }
-#panel.microscope { width: min(940px, calc(100vw - 2 * var(--space))); max-height: calc(100% - 174px); }
+#panel.microscope { width: min(940px, calc(100vw - 2 * var(--space))); max-height: calc(100% - 196px); }
 #panel.microscope #content { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(275px, 1fr); gap: 23px; }
 .microscope #stage { position: sticky; align-self: start; top: 0; }
 .microscope #lens { max-height: min(47vh, 386px); }
@@ -486,6 +486,7 @@ input[type=checkbox] { width: 17px; height: 17px; }
   #tools { bottom: var(--edge); }
   #timeline, #corner { bottom: calc(var(--edge) + 71px); }
   #hint { bottom: calc(var(--edge) + 126px); }
+  #hint:not([hidden]) ~ #corner .scale { display: none; }
   #panel { max-height: calc(100% - 235px); }
   #aux { right: 12px; }
   .scale { bottom: 55px; }

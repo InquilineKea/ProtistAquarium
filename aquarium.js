@@ -1207,16 +1207,21 @@
 
   function help() {
     open("How to explore", "help", `
-      <button class="wide" id="helpDiscover">Guided observations ${icon("chev")}</button><p class="about-link"><a href="about.html">About the model and source studies ↗</a></p><h3>Under the lens</h3>
-      <p>Press B for the Micro lab. Follow a flagellate, add a carbon plume or stir a microbial mat. Change illumination and focus to reveal different planes. Zoom the pond up to 32&times; to inspect bacteria directly.</p>
-      <p>Press D for the Depth lab. Start a multi-section pond, pulse dye and follow a swimmer between sections. The full volume trades playback speed for scale.</p>
-      <p>Press P to add a local runoff plume or microplastics. Try releasing plastic beside a Brachionus in the microscope. Press W to see actual meals, including plastic carried from prey to predators.</p>
-      <p>Try Ciliate conjugation, Diatom parasite or Colony nursery in Encounters. Environment &gt; Seasons &amp; pond states shows changing algal biomass and lets you compare two sediment histories.</p>
-      <p>Open Encounters (I) to watch a hunt or introduce a group. Stir can interrupt a grip. Pause and use +0.1 s to follow a strike. Use Environment &gt; Grazer cues to see the signal left by algal grazing.</p>
-      <p>Drag in Inspect mode to pan. Scroll or pinch to zoom in on a cell. Select a cell or plant to see its biology. Use Follow to move with a swimmer.</p>
-      <p>Press I and choose Side by side or Staggered bells. Introduce the pair, compare flows and make the second Vorticella recoil. Select either bell to inspect it.</p>
-      <p>Choose Inside Paramecium to follow ATP and mitochondrial potential. Pause respiration or increase water influx to see how the contractile vacuoles respond.</p>
-      <p>Choose Microscope on a cell to see its own organelles and food vacuoles. Offer food adds real prey that can escape. Use the activity log to watch the populations change over time.</p>
+      <button class="wide" id="helpDiscover">Guided observations ${icon("chev")}</button><p class="about-link"><a href="about.html">About the model and source studies ↗</a></p><h3>Start here</h3>
+      <p>Drag to look around. Scroll or pinch to zoom in on a cell, up to 32&times; to see single bacteria.</p>
+      <p>Select a cell or plant to see its biology. Use Follow to move with a swimmer, or Microscope to see its organelles and food vacuoles.</p>
+      <p>Stir moves the water, Feed scatters bacteria and Add life introduces a species you pick.</p>
+      <h3>Things to try</h3>
+      <p><strong>Encounters</strong> (I) stages hunts and partnerships. Stirring can interrupt a grip. Pause and use +0.1 s to follow a strike. Try Ciliate conjugation, Diatom parasite or Colony nursery.</p>
+      <p><strong>Side by side</strong> or <strong>Staggered bells</strong>, also in Encounters, introduces a pair of Vorticella. Compare their flows and make the second one recoil.</p>
+      <p><strong>Inside Paramecium</strong> follows ATP and mitochondrial potential. Pause respiration or increase water influx to see how the contractile vacuoles respond.</p>
+      <p><strong>Pollution lab</strong> (P) adds a runoff plume or microplastics. Try releasing plastic beside a Brachionus, then open the <strong>Feeding map</strong> (W) to see actual meals, including plastic carried from prey to predators.</p>
+      <h3>The labs</h3>
+      <p><strong>Micro lab</strong> (B): follow a flagellate, add a carbon plume or stir a microbial mat. Change illumination and focus to reveal different planes.</p>
+      <p><strong>Depth lab</strong> (D): start a multi-section pond, pulse dye and follow a swimmer between sections. The full volume trades playback speed for scale.</p>
+      <p><strong>Observatory</strong> (O): a 3D chamber, nutrient tracing, family trees, replay and field trials.</p>
+      <p><strong>Environment</strong> (E): Seasons &amp; pond states shows changing algal biomass and lets you compare two sediment histories. Grazer cues shows the signal left by algal grazing.</p>
+      <p>The activity log records how the populations change over time.</p>
       <h3>The model</h3>
       <p>This ${Pond.W / 1000} mm wide freshwater cross-section uses approximate sizes, enlarged cell details and accelerated life cycles. The units and Reynolds numbers illustrate scale, not measurements of particular species.</p>
       <p>The low-Reynolds-number water model balances forcing against viscous drag and pressure. Swimming, ciliary pumping, terrain and vegetation alter the flow. There is no inertial coasting.</p>
@@ -1227,7 +1232,7 @@
       <h3>Shortcuts</h3>${row("Pause / resume", "Space")}${row("Pan", "Arrow keys")}
       ${row("Zoom / return", "+ &minus; / Home")}${row("Tools", "1 2 3 4")}
       ${row("Habitats / pollution / feeding map", "M P W")}
-      ${row("Guide / environment / labels", "G E L")}${row("Exit a tool", "Esc")}`);
+      ${row("Guided observations / guide / environment", "T G E")}${row("Labels", "L")}${row("Exit a tool", "Esc")}`);
     $("helpDiscover").onclick = discover;
   }
 
