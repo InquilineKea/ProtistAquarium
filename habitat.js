@@ -238,7 +238,7 @@ const Habitat = (() => {
       this.canvas = canvas;
       this.g = canvas.getContext("2d", {alpha: false});
       this.home();
-      this.labels = true; this.layer = "Natural";
+      this.labels = true; this.layer = "Natural"; this.quality = "auto";
       this.field = layer(NX, NY);
       this.image = this.field.createImageData(NX, NY);
       this.back = haze();
@@ -259,7 +259,11 @@ const Habitat = (() => {
 
     resize() {
       this.width = window.innerWidth; this.height = window.innerHeight;
-      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      // Preserve model coordinates; limit framebuffer pixel work only. A retina
+      // phone otherwise draws four times as many pixels even with a tiny view.
+      const native = Math.min(2, window.devicePixelRatio || 1);
+      const balanced = Math.min(native, this.width < 690 ? 1.35 : 2, Math.sqrt(3200000 / (this.width * this.height)));
+      this.dpr = this.quality === "high" ? native : this.quality === "low" ? Math.min(1, balanced) : balanced;
       this.canvas.width = this.width * this.dpr;
       this.canvas.height = this.height * this.dpr;
       this.base = Math.max(this.width / 1720, this.height / (this.width < 690 ? 982 : 831));
@@ -378,11 +382,15 @@ const Habitat = (() => {
         }
       }
       const batched = this.particles?.draw(world);
-      if (!batched) for (const p of this.dust) {
-        if (!this.visible(p, 28)) continue;
-        const x = p.x + 10 * sin(p.phase + t * 0.39), y = p.y + 9 * cos(p.phase * 2 + t * 0.31);
-        g.fillStyle = p.phase < 2 ? "#ccffc74e" : p.phase > 5 ? "#ffe69c62" : "#95eff666";
-        g.beginPath(); g.arc(x, y, p.r, 0, TAU); g.fill();
+      if (!batched) {
+        const paths = [new Path2D(), new Path2D(), new Path2D()];
+        for (const p of this.dust) {
+          if (!this.visible(p, 28)) continue;
+          const x = p.x + 10 * sin(p.phase + t * 0.39), y = p.y + 9 * cos(p.phase * 2 + t * 0.31);
+          const path = paths[p.phase < 2 ? 0 : p.phase > 5 ? 1 : 2];
+          path.moveTo(x + p.r, y); path.arc(x, y, p.r, 0, TAU);
+        }
+        ["#ccffc74e", "#ffe69c62", "#95eff666"].forEach((color, i) => { g.fillStyle = color; g.fill(paths[i]); });
       }
       for (const plant of world.plants) {
         if (plant.x > this.x0 - 300 && plant.x < this.x1 + 300) {

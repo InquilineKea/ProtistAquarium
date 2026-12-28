@@ -21,6 +21,15 @@
   const pointers = new Map();
   let mode = "inspect", chosen, selected, hover, pointer, drag, pinch, page, lastEvent;
   let following = false, speed = 1, paused = false, dirty = true, timer, lastFeed = -1;
+  let panelOpener = null;
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  // Local-only presentation preference; the simulation and its seed stay unchanged.
+  let introSeen = false;
+  try { introSeen = sessionStorage.getItem("protistIntroSeen") === "1"; } catch {}
+  function hideWelcome() {
+    $("welcome").hidden = true;
+    try { sessionStorage.setItem("protistIntroSeen", "1"); } catch {}
+  }
   let foodType = "mixed";
   let watched = null, sampleIndex = 0;
   let specimen = -1;
@@ -74,6 +83,7 @@
     for (const btn of document.querySelectorAll("[data-mode]")) {
       btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
     }
+    if (next !== "inspect") hideWelcome();
     const hint = $("hint");
     hint.hidden = mode === "inspect";
     hint.textContent = mode === "stir" ? "Drag to stir the water" :
@@ -84,6 +94,9 @@
   }
 
   function open(title, name, html, back) {
+    const keyboard = document.activeElement?.matches("button, a");
+    hideWelcome();
+    if (panel.hidden) panelOpener = keyboard ? document.activeElement : null;
     panel.classList.remove("microscope");
     panel.classList.toggle("lab", ["web", "waterLab", "atlas", "depth"].includes(name));
     $("depth").setAttribute("aria-expanded", String(name === "depth"));
@@ -104,6 +117,8 @@
     $("waterLab").classList.toggle("active", name === "waterLab");
     $("events").classList.toggle("active", name === "events");
     $("help").classList.toggle("active", name === "help");
+    $("discover").classList.toggle("active", name === "discover");
+    if (keyboard) panel.focus({preventScroll: true});
     if (name !== "detail") { selected = null; following = false; }
     dirty = true;
   }
@@ -116,7 +131,9 @@
     panel.classList.remove("microscope");
     selected = page = watched = null;
     following = false;
-    for (const id of ["guide", "settings", "encounters", "events", "help", "web", "waterLab"]) $(id).classList.remove("active");
+    for (const id of ["guide", "settings", "encounters", "events", "help", "web", "waterLab", "discover"]) $(id).classList.remove("active");
+    if (panelOpener?.isConnected && !panelOpener.closest("[hidden]")) panelOpener.focus({preventScroll: true});
+    panelOpener = null;
     dirty = true;
   }
 
@@ -931,6 +948,9 @@
         <div id="engineStats"></div>
         <small id="engineNote"></small>
       </details>
+      <label class="row">Display quality<select id="displayQuality" aria-label="Display quality">
+        <option value="auto">Balanced (recommended)</option><option value="low">Low power</option><option value="high">Detailed (up to 2× DPI)</option>
+      </select></label><small id="renderQualityNote">Only rendering detail changes; cell physics, counts and all experiment inputs are preserved.</small>
       <h3>View layer</h3>
       <div class="layers">${["Natural", "Flow", "Food web", ...Object.keys(Habitat.fields)].map(name =>
         `<button aria-pressed="${view.layer === name}">${name}</button>`).join("")}</div>
@@ -957,6 +977,10 @@
       <button id="surface" class="wide">${icon("leaf")}Visit duckweed at the surface</button>
       <button id="restore" class="wide">Restore water settings</button>`);
     view.overview($("map"), world);
+    $("displayQuality").value = view.quality;
+    const showQuality = () => { $("renderQualityNote").textContent = "Render scale " + view.dpr.toFixed(2) + "× · " + view.canvas.width.toLocaleString() + " × " + view.canvas.height.toLocaleString() + " pixels. Simulation detail unchanged."; };
+    showQuality();
+    $("displayQuality").onchange = () => { view.quality = $("displayQuality").value; view.resize(); dirty = true; showQuality(); };
     $("atlasLink").onclick = () => atlas.show();
     $("depthLink").onclick = depth.show;
     $("snapshots").onclick = savedPonds;
@@ -1144,9 +1168,46 @@
     }
   }
 
+  const tours = [
+    {key: "vorticella", name: "Vorticella · a cellular spring", note: "Inspect an attached bell. In its microscope, stir the water to watch the modeled stalk coil and recover.", biology: "In Vorticella convallaria, calcium-driven contraction of the spasmoneme coils the stalk.", url: "https://pubmed.ncbi.nlm.nih.gov/17933875/", taxon: "Vorticella"},
+    {key: "stentor", name: "Stentor · habituation without neurons", note: "Open the microscope and tap repeatedly. Watch the modeled cell response and compare its contraction state.", biology: "Single-cell experiments in Stentor coeruleus demonstrate response habituation after repeated mechanical stimulation.", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC9877177/", taxon: "Stentor"},
+    {key: "paramecium", name: "Paramecium · inside a living cell", note: "Inspect food vacuoles and relative ATP. Use the respiration control and osmotic influx to explore their modeled trade-off.", biology: "The organelles and cellular energy variables here are schematic teaching representations; their magnitudes are not fitted to a particular cell.", taxon: "Paramecium"},
+    {key: "predator", name: "Didinium · a specialist hunt", note: "Choose Introduce & watch in Encounters to set up a real model encounter; outcomes emerge from the current simulated habitat.", biology: "Laboratory observations document prey recognition and capture in Didinium nasutum hunting Paramecium.", url: "https://www.nature.com/articles/283869a0", trial: "Specialist hunt"},
+    {key: "volvox", name: "Volvox · a colony inside a colony", note: "Look inside a green sphere. The model labels its daughter colonies and supports a colony nursery encounter.", biology: "Volvox carteri juveniles develop inside parental spheroids and are released during hatching.", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC1626617/", taxon: "Volvox"},
+    {key: "habitats", name: "Pond transect · from sunlight to sediment", note: "Open the Pond atlas to visit contrasting reaches and see modeled communities, light, oxygen and nutrients.", biology: "The regional differences are scenario assumptions, not a recorded freshwater transect."}
+  ];
+
+  function launchTour(key) {
+    const t = tours.find(t => t.key === key);
+    if (!t) return;
+    hideWelcome();
+    if (t.trial) {
+      const sample = Encounters.samples.find(s => s.title === t.trial);
+      encounters(sample);
+    } else if (t.taxon) {
+      const taxon = Pond.types[t.taxon];
+      if (!taxon) return toast("No matching species record in this pond.");
+      const c = find(taxon);
+      detail(c, taxon, true, discover);
+      if ($("lensButton")) $("lensButton").click();
+      if (!c) toast("No living sample remains here. The species portrait is shown; use Add life if you want to introduce one.");
+    } else atlas.show();
+  }
+
+  function discover() {
+    open("Guided observations", "discover", `
+      <div class="discover-intro"><small>FIELD STATION · CHOOSE A QUESTION</small><h3>What makes microscopic life move?</h3>
+      <p>Each route opens an existing live view of the same pond. It does not add organisms or reset your experiment automatically. Observed outcomes are simulation results, not microscopy measurements.</p></div>
+      <div class="tour-grid">${tours.map((t, i) => `<article class="tour-card"><span class="tour-number">0${i + 1}</span><div><h3>${t.name}</h3><p>${t.note}</p><button class="wide" data-tour="${t.key}">Open observation ${icon("chev")}</button><details><summary>Biology and limits</summary><p>${t.biology}</p>${t.url ? `<a href="${t.url}" target="_blank" rel="noopener">Primary research ↗</a>` : ""}</details></div></article>`).join("")}</div>
+      <button class="wide" id="returnOpening">${icon("home")}Return to opening view</button><small>Recenter the camera; keep all living cells and model state.</small>
+      <p class="about-link"><a href="about.html">About the simulation, sources &amp; design ↗</a></p>`);
+    for (const b of content.querySelectorAll("[data-tour]")) b.onclick = () => launchTour(b.dataset.tour);
+    $("returnOpening").onclick = home;
+  }
+
   function help() {
     open("How to explore", "help", `
-      <h3>Under the lens</h3>
+      <button class="wide" id="helpDiscover">Guided observations ${icon("chev")}</button><p class="about-link"><a href="about.html">About the model and source studies ↗</a></p><h3>Under the lens</h3>
       <p>Press B for the Micro lab. Follow a flagellate, add a carbon plume or stir a microbial mat. Change illumination and focus to reveal different planes. Zoom the pond up to 32&times; to inspect bacteria directly.</p>
       <p>Press D for the Depth lab. Start a multi-section pond, pulse dye and follow a swimmer between sections. The full volume trades playback speed for scale.</p>
       <p>Press P to add a local runoff plume or microplastics. Try releasing plastic beside a Brachionus in the microscope. Press W to see actual meals, including plastic carried from prey to predators.</p>
@@ -1167,6 +1228,7 @@
       ${row("Zoom / return", "+ &minus; / Home")}${row("Tools", "1 2 3 4")}
       ${row("Habitats / pollution / feeding map", "M P W")}
       ${row("Guide / environment / labels", "G E L")}${row("Exit a tool", "Esc")}`);
+    $("helpDiscover").onclick = discover;
   }
 
   function pick(pt) {
@@ -1463,6 +1525,12 @@
   $("settings").onclick = () => toggle("settings", settings);
   $("events").onclick = () => toggle("events", log);
   $("help").onclick = () => toggle("help", help);
+  $("discover").onclick = () => toggle("discover", discover);
+  $("startExplore").onclick = discover;
+  $("welcomeClose").onclick = hideWelcome;
+  $("freeExplore").onclick = () => { hideWelcome(); canvas.focus({preventScroll: true}); };
+  canvas.addEventListener("pointerdown", hideWelcome, {once: true});
+  $("observatory").addEventListener("click", hideWelcome);
   $("playback").onclick = pause;
   $("labels").onclick = () => {
     view.labels = !view.labels; dirty = true;
@@ -1513,11 +1581,11 @@
     if (e.key === "Escape") {
       close(); setMode("inspect"); $("speeds").hidden = true; $("speed").setAttribute("aria-expanded", "false"); return;
     }
-    if (e.target.matches("input, select")) return;
+    if (e.target.matches("input, select, textarea, button, a, summary, [contenteditable=true]")) return;
     if (e.key.toLowerCase() === "s") toggle("saves", savedPonds);
     if (e.key.toLowerCase() === "o") $("observatory").click();
     if (e.key === " " && !e.repeat) { e.preventDefault(); pause(); }
-    const name = {b: "microLab", g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
+    const name = {t: "discover", b: "microLab", g: "guide", i: "encounters", e: "settings", m: "atlas", d: "depth", w: "web", p: "waterLab", l: "labels", "?": "help", home: "reset", "+": "more", "=": "more", "-": "less"}[e.key.toLowerCase()];
     if (name) $(name).click();
     if (/^[1-4]$/.test(e.key)) document.querySelectorAll("[data-mode]")[Number(e.key) - 1].click();
     if (e.key.startsWith("Arrow")) {
@@ -1612,7 +1680,9 @@
     }
     requestAnimationFrame(frame);
   }
-  if (params.get("paused") === "1") pause();
+  if (params.get("paused") === "1" || (reducedMotion && params.get("paused") !== "0")) pause();
+  if (!introSeen && !params.has("lab") && !params.has("tour") && !params.has("sections") && params.get("paused") !== "1") $("welcome").hidden = false;
+  if (volume.size === 1 && !params.has("lab") && params.has("tour")) launchTour(params.get("tour"));
   if (volume.size === 1 && params.get("lab") === "micro") micro.show();
   if (volume.size === 1 && ["chamber", "family", "tracer", "replay", "trials"].includes(params.get("lab"))) {
     studio.show(params.get("lab"));
